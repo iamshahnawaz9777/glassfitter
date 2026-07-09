@@ -1,0 +1,276 @@
+import { useState, useEffect } from 'react';
+import { AuthScreen } from './views/AuthScreen';
+import { Dashboard } from './views/Dashboard';
+import { AssemblySteps } from './views/AssemblySteps';
+import { TemplateConfig } from './views/TemplateConfig';
+import { WarehouseStore } from './views/WarehouseStore';
+import { QuickConverters } from './views/QuickConverters';
+import { db } from './database/db';
+import type { WindowType } from './database/db';
+import { 
+  LayoutDashboard, 
+  ListOrdered, 
+  Settings, 
+  Warehouse, 
+  Grid3X3, 
+  LogOut, 
+  User as UserIcon,
+  Database,
+  Menu,
+  X,
+  Sparkles
+} from 'lucide-react';
+
+interface User {
+  email: string;
+  role: string;
+  name: string;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  
+  // Shared state for calculations (preserving input across tab switches)
+  const [windowProfiles, setWindowProfiles] = useState<WindowType[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [width, setWidth] = useState<number>(1650);
+  const [height, setHeight] = useState<number>(880);
+  const [applyTolerance, setApplyTolerance] = useState<boolean>(true);
+
+  // Load window profiles initially
+  const loadProfiles = async () => {
+    try {
+      const data = await db.getWindowTypes();
+      setWindowProfiles(data);
+      if (data.length > 0 && !selectedProfileId) {
+        setSelectedProfileId(data[0].id);
+      }
+    } catch (err) {
+      console.error("Failed to load profiles in main app:", err);
+    }
+  };
+
+  useEffect(() => {
+    if (user) {
+      loadProfiles();
+    }
+  }, [user]);
+
+  // Auth checking (Auto login from localStorage session if needed)
+  useEffect(() => {
+    const savedUser = localStorage.getItem('wt_session_user');
+    if (savedUser) {
+      setUser(JSON.parse(savedUser));
+    }
+  }, []);
+
+  const handleLoginSuccess = (loggedInUser: User) => {
+    setUser(loggedInUser);
+    localStorage.setItem('wt_session_user', JSON.stringify(loggedInUser));
+  };
+
+  const handleLogout = () => {
+    setUser(null);
+    localStorage.removeItem('wt_session_user');
+  };
+
+  if (!user) {
+    return <AuthScreen onLoginSuccess={handleLoginSuccess} />;
+  }
+
+
+  // Navigation Items
+  const navItems = [
+    { id: 'dashboard', label: 'Fitter Dashboard', icon: LayoutDashboard },
+    { id: 'assembly', label: 'Live Assembly Steps', icon: ListOrdered },
+    { id: 'configurator', label: 'Template Configurator', icon: Settings },
+    { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
+    { id: 'converters', label: 'Quick Converters Grid', icon: Grid3X3 },
+  ];
+
+  return (
+    <div className="min-h-screen flex bg-brand-bg text-slate-100 font-sans">
+      {/* Background Neon Blur Elements */}
+      <div className="absolute top-10 right-10 w-80 h-80 rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
+      <div className="absolute bottom-10 left-64 w-80 h-80 rounded-full bg-emerald-500/5 blur-[100px] pointer-events-none"></div>
+
+      {/* SIDEBAR FOR DESKTOP */}
+      <aside className="hidden md:flex flex-col w-72 bg-slate-950 border-r border-slate-900 z-20 sticky top-0 h-screen">
+        {/* Brand Header */}
+        <div className="h-20 flex items-center px-6 border-b border-slate-900 bg-slate-950/60 backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
+              <Sparkles className="w-6 h-6 animate-pulse" />
+            </div>
+            <div>
+              <span className="font-bold text-lg font-display bg-gradient-to-r from-white via-indigo-200 to-indigo-400 bg-clip-text text-transparent">
+                AntiGravity Suite
+              </span>
+              <span className="block text-[10px] text-slate-500 tracking-wider font-semibold uppercase">
+                Precision Fabricator
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
+                  isActive
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20 translate-x-1'
+                    : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* User Info / Profile & Database Status */}
+        <div className="p-4 border-t border-slate-900 bg-slate-950/40">
+          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 mb-3">
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+              <UserIcon className="w-4 h-4" />
+            </div>
+            <div className="overflow-hidden">
+              <p className="text-xs font-semibold text-white truncate">{user.name}</p>
+              <p className="text-[10px] text-indigo-400 font-medium">{user.role}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 mb-3 px-2 text-[11px] text-slate-400">
+            <Database className="w-3.5 h-3.5 text-indigo-500" />
+            <span className="truncate">
+              Mode: {db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
+            </span>
+          </div>
+
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-800 hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 text-xs font-medium text-slate-400 transition-all active:scale-95 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            Logout
+          </button>
+        </div>
+      </aside>
+
+      {/* MOBILE HEADER & NAVIGATION */}
+      <div className="md:hidden w-full flex flex-col min-h-screen">
+        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 z-30 sticky top-0">
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <span className="font-bold text-md font-display text-white">
+              AntiGravity Suite
+            </span>
+          </div>
+
+          <button
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95 transition-all"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </header>
+
+        {/* Mobile Menu Dropdown */}
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 top-16 bg-slate-950/90 backdrop-blur-lg z-20 flex flex-col p-4 space-y-3">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium transition-all ${
+                    isActive
+                      ? 'bg-indigo-600 text-white shadow-md'
+                      : 'text-slate-400 hover:bg-slate-900'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {item.label}
+                </button>
+              );
+            })}
+
+            <div className="pt-4 border-t border-slate-900 mt-auto pb-8">
+              <div className="flex items-center gap-3 p-3 bg-slate-900/60 border border-slate-800 rounded-xl mb-4">
+                <UserIcon className="w-5 h-5 text-indigo-400" />
+                <div>
+                  <p className="text-sm font-medium text-white">{user.name}</p>
+                  <p className="text-xs text-indigo-400">{user.role}</p>
+                </div>
+              </div>
+              <button
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/10 text-red-400 text-sm font-medium transition-all"
+              >
+                <LogOut className="w-5 h-5" />
+                Logout
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* MOBILE VIEW CONTAINER */}
+        <main className="flex-1 p-4 overflow-y-auto max-w-full">
+          {renderView()}
+        </main>
+      </div>
+
+      {/* DESKTOP CONTENT CONTAINER */}
+      <main className="hidden md:block flex-1 p-8 overflow-y-auto max-h-screen">
+        {renderView()}
+      </main>
+    </div>
+  );
+
+  // Router dispatcher
+  function renderView() {
+    const props = {
+      windowProfiles,
+      selectedProfileId,
+      setSelectedProfileId,
+      width,
+      setWidth,
+      height,
+      setHeight,
+      applyTolerance,
+      setApplyTolerance,
+      reloadProfiles: loadProfiles
+    };
+
+    switch (activeTab) {
+      case 'dashboard':
+        return <Dashboard {...props} />;
+      case 'assembly':
+        return <AssemblySteps {...props} />;
+      case 'configurator':
+        return <TemplateConfig {...props} />;
+      case 'warehouse':
+        return <WarehouseStore />;
+      case 'converters':
+        return <QuickConverters />;
+      default:
+        return <Dashboard {...props} />;
+    }
+  }
+}
