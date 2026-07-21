@@ -1,9 +1,12 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { ProfileSystemSeries } from '../types/profile';
+import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 
 // Types
 export interface WindowType {
   id: string;
   name: string;
+  name_hi?: string | null;
   tracks: number;
   width_formula: string;
   height_formula: string;
@@ -14,7 +17,9 @@ export interface WindowType {
 export interface HardwareItem {
   id: string;
   item_name: string;
+  item_name_hi?: string | null;
   item_type: string;
+  item_type_hi?: string | null;
   color: string;
   wireframe_url: string | null;
   current_stock: number;
@@ -34,8 +39,11 @@ export interface AssemblyStep {
   window_type_id: string;
   step_number: number;
   title: string;
+  title_hi?: string | null;
   instruction_template: string;
+  instruction_template_hi?: string | null;
   checkpoint_note: string | null;
+  step_image_url?: string | null;
   created_at?: string;
 }
 
@@ -46,6 +54,7 @@ export interface InventoryTransaction {
   quantity: number;
   fitter_or_source: string;
   notes: string | null;
+  language_used?: string | null;
   created_at?: string;
 }
 
@@ -300,6 +309,57 @@ if (hasSupabaseConfig) {
 }
 
 // ----------------------------------------------------
+// LOCAL SQL (DUCKDB) DATABASE API CLIENT
+// ----------------------------------------------------
+let localServerActive = false;
+const LOCAL_API_URL = 'http://localhost:3001/api';
+
+const localApi = async (path: string, options?: RequestInit) => {
+  const res = await fetch(`${LOCAL_API_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options?.headers
+    }
+  });
+  if (!res.ok) throw new Error(`Local API error: ${res.statusText}`);
+  return res.json();
+};
+
+const probeLocalServer = async () => {
+  try {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), 150);
+    const res = await fetch(`${LOCAL_API_URL}/health`, { signal: controller.signal });
+    clearTimeout(id);
+    if (res.ok) {
+      const data = await res.json();
+      localServerActive = data.database === 'duckdb';
+    } else {
+      localServerActive = false;
+    }
+  } catch (e) {
+    localServerActive = false;
+  }
+};
+
+probeLocalServer();
+
+// Periodically probe the database server to adapt to status updates
+setInterval(probeLocalServer, 5000);
+
+const tryLocal = async <T>(path: string, options?: RequestInit): Promise<T | null> => {
+  if (!localServerActive) return null;
+  try {
+    return await localApi(path, options);
+  } catch (err) {
+    console.warn("Local SQL database server error, falling back:", err);
+    localServerActive = false;
+    return null;
+  }
+};
+
+// ----------------------------------------------------
 // LOCAL STORAGE CONTROLLER
 // ----------------------------------------------------
 class LocalDatabase {
@@ -454,8 +514,15 @@ export const db = {
     return hasSupabaseConfig && supabase !== null;
   },
 
+  isLocalServerEnabled: (): boolean => {
+    return localServerActive;
+  },
+
   // Window Types
   getWindowTypes: async (): Promise<WindowType[]> => {
+    const localData = await tryLocal<WindowType[]>('/window-types');
+    if (localData !== null) return localData;
+
     if (supabase) {
       const { data, error } = await supabase
         .from('window_types')
@@ -467,7 +534,17 @@ export const db = {
     return localDb.getWindowTypes();
   },
 
-  saveWindowType: async (wt: Omit<WindowType, 'id'> & { id?: string }, mappings: Omit<WindowHardwareMapping, 'id' | 'window_type_id'>[], steps: Omit<AssemblyStep, 'id' | 'window_type_id'>[]): Promise<WindowType> => {
+  saveWindowType: async (
+    wt: Omit<WindowType, 'id'> & { id?: string },
+    mappings: Omit<WindowHardwareMapping, 'id' | 'window_type_id'>[],
+    steps: Omit<AssemblyStep, 'id' | 'window_type_id'>[]
+  ): Promise<WindowType> => {
+    const localData = await tryLocal<WindowType>('/window-types', {
+      method: 'POST',
+      body: JSON.stringify({ ...wt, mappings, steps })
+    });
+    if (localData !== null) return localData;
+
     if (supabase) {
       try {
         let savedWt: WindowType;
@@ -546,6 +623,11 @@ export const db = {
   },
 
   deleteWindowType: async (id: string): Promise<boolean> => {
+    const localData = await tryLocal<{ success: boolean }>(`/window-types/${id}`, {
+      method: 'DELETE'
+    });
+    if (localData !== null) return localData.success;
+
     if (supabase) {
       const { error } = await supabase.from('window_types').delete().eq('id', id);
       if (!error) return true;
@@ -557,6 +639,9 @@ export const db = {
 
   // Hardware Inventory
   getHardwareInventory: async (): Promise<HardwareItem[]> => {
+    const localData = await tryLocal<HardwareItem[]>('/hardware-inventory');
+    if (localData !== null) return localData;
+
     if (supabase) {
       const { data, error } = await supabase
         .from('hardware_inventory')
@@ -569,6 +654,12 @@ export const db = {
   },
 
   saveHardwareItem: async (item: Omit<HardwareItem, 'id'> & { id?: string }): Promise<HardwareItem> => {
+    const localData = await tryLocal<HardwareItem>('/hardware-inventory', {
+      method: 'POST',
+      body: JSON.stringify(item)
+    });
+    if (localData !== null) return localData;
+
     if (supabase) {
       if (item.id) {
         const { data, error } = await supabase
@@ -593,6 +684,11 @@ export const db = {
   },
 
   deleteHardwareItem: async (id: string): Promise<boolean> => {
+    const localData = await tryLocal<{ success: boolean }>(`/hardware-inventory/${id}`, {
+      method: 'DELETE'
+    });
+    if (localData !== null) return localData.success;
+
     if (supabase) {
       const { error } = await supabase.from('hardware_inventory').delete().eq('id', id);
       if (!error) return true;
@@ -604,6 +700,10 @@ export const db = {
 
   // Hardware Mappings for a Window Type
   getHardwareMappings: async (windowTypeId?: string): Promise<WindowHardwareMapping[]> => {
+    const queryPath = windowTypeId ? `/hardware-mappings?window_type_id=${windowTypeId}` : '/hardware-mappings';
+    const localData = await tryLocal<WindowHardwareMapping[]>(queryPath);
+    if (localData !== null) return localData;
+
     if (supabase) {
       let query = supabase.from('window_hardware_mapping').select('*');
       if (windowTypeId) {
@@ -619,6 +719,12 @@ export const db = {
 
   // Assembly Steps for a Window Type
   getAssemblySteps: async (windowTypeId?: string): Promise<AssemblyStep[]> => {
+    const queryPath = windowTypeId ? `/assembly-steps?window_type_id=${windowTypeId}` : '/assembly-steps';
+    const localData = await tryLocal<AssemblyStep[]>(queryPath);
+    if (localData !== null) {
+      return localData.sort((a, b) => a.step_number - b.step_number);
+    }
+
     if (supabase) {
       let query = supabase.from('window_assembly_steps').select('*').order('step_number');
       if (windowTypeId) {
@@ -635,6 +741,9 @@ export const db = {
 
   // Transactions
   getTransactions: async (): Promise<InventoryTransaction[]> => {
+    const localData = await tryLocal<InventoryTransaction[]>('/transactions');
+    if (localData !== null) return localData;
+
     if (supabase) {
       const { data, error } = await supabase
         .from('inventory_transactions')
@@ -647,6 +756,12 @@ export const db = {
   },
 
   addTransaction: async (tx: Omit<InventoryTransaction, 'id' | 'created_at'>): Promise<InventoryTransaction> => {
+    const localData = await tryLocal<InventoryTransaction>('/transactions', {
+      method: 'POST',
+      body: JSON.stringify(tx)
+    });
+    if (localData !== null) return localData;
+
     if (supabase) {
       const { data, error } = await supabase
         .from('inventory_transactions')
@@ -657,5 +772,179 @@ export const db = {
       console.error("Supabase error, falling back to localStorage:", error);
     }
     return localDb.addTransaction(tx);
+  },
+
+  // Settings & DB Management
+  getSettings: async (): Promise<{ db_dir: string; db_file: string }> => {
+    const localData = await tryLocal<{ db_dir: string; db_file: string }>('/settings');
+    if (localData !== null) return localData;
+    return { db_dir: 'In-Browser (N/A)', db_file: 'LocalStorage' };
+  },
+
+  updateSettings: async (db_dir: string): Promise<boolean> => {
+    const localData = await tryLocal<{ success: boolean }>('/settings', {
+      method: 'POST',
+      body: JSON.stringify({ db_dir })
+    });
+    if (localData !== null) return localData.success;
+    throw new Error("Local SQL server is not active. Settings cannot be saved.");
+  },
+
+  importDatabase: async (file: File): Promise<boolean> => {
+    const buffer = await file.arrayBuffer();
+    const res = await fetch('http://localhost:3001/api/database/import', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream'
+      },
+      body: buffer
+    });
+    if (!res.ok) {
+      try {
+        const err = await res.json();
+        throw new Error(err.error || "Failed to import database.");
+      } catch (e) {
+        throw new Error("Failed to import database file.");
+      }
+    }
+    return true;
+  },
+
+  selectFolder: async (): Promise<{ path?: string; cancelled?: boolean }> => {
+    const res = await fetch('http://localhost:3001/api/database/select-folder', { method: 'POST' });
+    if (!res.ok) throw new Error("Failed to open folder picker on local server.");
+    return await res.json();
+  },
+
+  createBackup: async (): Promise<{ success: boolean; backup_file: string; name: string }> => {
+    const res = await fetch('http://localhost:3001/api/database/backup', { method: 'POST' });
+    if (!res.ok) throw new Error("Failed to create database backup.");
+    return await res.json();
+  },
+
+  getBackups: async (): Promise<{ name: string; size: number; createdAt: string }[]> => {
+    const res = await fetch('http://localhost:3001/api/database/backups');
+    if (!res.ok) throw new Error("Failed to get backups list.");
+    return await res.json();
+  },
+
+  restoreBackup: async (name: string): Promise<boolean> => {
+    const res = await fetch('http://localhost:3001/api/database/backups/restore', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ name })
+    });
+    if (!res.ok) throw new Error("Failed to restore database from backup.");
+    const data = await res.json();
+    return data.success;
+  },
+
+  uploadImage: async (file: File): Promise<string> => {
+    // 1. If local SQL API is active
+    if (localServerActive) {
+      const fileExt = file.name.split('.').pop();
+      const res = await fetch('http://localhost:3001/api/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type,
+          'X-File-Extension': fileExt || 'png'
+        },
+        body: file
+      });
+      if (!res.ok) throw new Error("Failed to upload image to local server.");
+      const data = await res.json();
+      return `http://localhost:3001${data.publicUrl}`;
+    }
+
+    // 2. If Supabase is active
+    if (supabase) {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${Date.now()}-${Math.random().toString(36).substr(2, 5)}.${fileExt}`;
+      const filePath = `assembly-steps/${fileName}`;
+      const { error } = await supabase.storage
+        .from('window-assets')
+        .upload(filePath, file);
+      if (error) throw error;
+      const { data: urlData } = supabase.storage.from('window-assets').getPublicUrl(filePath);
+      return urlData.publicUrl;
+    }
+
+    // 3. Fallback for offline mode: return Object URL
+    return URL.createObjectURL(file);
+  },
+
+  updateAssemblyStep: async (id: string, stepData: any): Promise<boolean> => {
+    // 1. Try local SQL API
+    const localData = await tryLocal<{ success: boolean }>(`/assembly-steps/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(stepData)
+    });
+    if (localData !== null) return localData.success;
+
+    // 2. Try Supabase
+    if (supabase) {
+      const { error } = await supabase
+        .from('window_assembly_steps')
+        .update(stepData)
+        .eq('id', id);
+      if (!error) return true;
+      throw error;
+    }
+
+    // 3. Try Local Storage Fallback
+    const allSteps = localDb.getAssemblySteps();
+    const index = allSteps.findIndex(s => s.id === id);
+    if (index > -1) {
+      allSteps[index] = { ...allSteps[index], ...stepData };
+      localStorage.setItem('wt_assembly_steps', JSON.stringify(allSteps));
+      return true;
+    }
+    return false;
+  },
+
+  getProfileSeries: async (): Promise<ProfileSystemSeries[]> => {
+    const data = await tryLocal<ProfileSystemSeries[]>('/profiles');
+    if (data && data.length > 0) return data;
+    const saved = localStorage.getItem('wt_profile_series');
+    if (saved) {
+      try { return JSON.parse(saved); } catch { /* ignore */ }
+    }
+    return NAKODA_PROFILE_SAMPLES;
+  },
+
+  saveProfileSeries: async (profile: ProfileSystemSeries): Promise<void> => {
+    const res = await tryLocal<{ success: boolean }>('/profiles', {
+      method: 'POST',
+      body: JSON.stringify(profile)
+    });
+    if (res === null) {
+      const saved = localStorage.getItem('wt_profile_series');
+      let list: ProfileSystemSeries[] = saved ? JSON.parse(saved) : [...NAKODA_PROFILE_SAMPLES];
+      const idx = list.findIndex(p => p.id === profile.id);
+      if (idx > -1) list[idx] = profile;
+      else list.push(profile);
+      localStorage.setItem('wt_profile_series', JSON.stringify(list));
+    }
+  },
+
+  logCalculationFeedback: async (data: {
+    profileId: string;
+    inputWidth: number;
+    inputHeight: number;
+    adjustedFormula: string;
+    userCorrection: string;
+  }): Promise<void> => {
+    await tryLocal('/ai/learn-feedback', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
   }
 };
+
+// Export standalone functions for requirements
+export const getProfileSeries = db.getProfileSeries;
+export const saveProfileSeries = db.saveProfileSeries;
+export const logCalculationFeedback = db.logCalculationFeedback;
+

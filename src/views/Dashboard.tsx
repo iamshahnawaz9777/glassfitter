@@ -4,8 +4,8 @@ import type { WindowType, HardwareItem, WindowHardwareMapping } from '../databas
 import { runAntiGravityEngine } from '../utils/calculationEngine';
 import type { CalculationResult } from '../utils/calculationEngine';
 import { generateCuttingSheetPDF } from '../utils/pdfGenerator';
+import { AnnotatedWindowDiagram } from '../components/AnnotatedWindowDiagram';
 import { 
-  Ruler, 
   FileDown, 
   Layers, 
   CheckCircle, 
@@ -356,76 +356,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              {/* Dynamic Interactive SVG Schematic */}
-              <div className="glass-panel rounded-2xl p-6 border border-white/5">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-900 mb-4">
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Ruler className="w-4 h-4 text-indigo-400" />
-                    Dynamic Window Layout Preview
-                  </h4>
-                  <span className="text-[10px] px-2 py-0.5 bg-indigo-500/10 text-indigo-300 rounded font-medium">
-                    Scales dynamically
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-center p-2 bg-slate-950/60 rounded-xl border border-slate-900 h-64 overflow-hidden relative">
-                  {/* Grid overlay for high-tech look */}
-                  <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b_1px,transparent_1px),linear-gradient(to_bottom,#1e293b_1px,transparent_1px)] bg-[size:14px_24px] opacity-15"></div>
-
-                  <svg className="w-full max-w-md h-full relative z-10" viewBox="0 0 300 160">
-                    {/* Width label top */}
-                    <line x1="40" y1="15" x2="260" y2="15" stroke="#6366f1" strokeWidth="1" strokeDasharray="2 2" />
-                    <polygon points="40,15 45,12 45,18" fill="#6366f1" />
-                    <polygon points="260,15 255,12 255,18" fill="#6366f1" />
-                    <text x="150" y="11" fill="#818cf8" fontSize="8" fontWeight="bold" textAnchor="middle">
-                      Outer W: {calculation.outerDimensionsUsed?.width} mm
-                    </text>
-
-                    {/* Height label left */}
-                    <line x1="25" y1="30" x2="25" y2="140" stroke="#6366f1" strokeWidth="1" strokeDasharray="2 2" />
-                    <polygon points="25,30 22,35 28,35" fill="#6366f1" />
-                    <polygon points="25,140 22,135 28,135" fill="#6366f1" />
-                    <text x="18" y="85" fill="#818cf8" fontSize="8" fontWeight="bold" textAnchor="middle" transform="rotate(-90 18 85)">
-                      Outer H: {calculation.outerDimensionsUsed?.height} mm
-                    </text>
-
-                    {/* Outer Frame (Gray border) */}
-                    <rect x="40" y="30" width="220" height="110" fill="none" stroke="#475569" strokeWidth="3" rx="1" />
-
-                    {/* Tracks / Panels */}
-                    {/* Track 1 (Left panel) */}
-                    <g>
-                      {/* Panel border */}
-                      <rect x="43" y="33" width="107" height="104" fill="rgba(14, 165, 233, 0.05)" stroke="#10b981" strokeWidth="1.5" />
-                      {/* Glass sheen */}
-                      <line x1="50" y1="40" x2="100" y2="90" stroke="rgba(14, 165, 233, 0.2)" strokeWidth="1.5" />
-                      <line x1="55" y1="38" x2="115" y2="98" stroke="rgba(14, 165, 233, 0.1)" strokeWidth="1" />
-                      {/* Shutter Labels */}
-                      <text x="96" y="75" fill="#34d399" fontSize="6.5" fontWeight="bold" textAnchor="middle">
-                        Shutter: {calculation.calculatedOutputs.shutterWidth.toFixed(0)} × {calculation.calculatedOutputs.shutterHeight.toFixed(0)}
-                      </text>
-                      {/* Glass Labels */}
-                      <text x="96" y="87" fill="#fbbf24" fontSize="6" textAnchor="middle">
-                        Glass: {calculation.calculatedOutputs.glassWidth.toFixed(0)} × {calculation.calculatedOutputs.glassHeight.toFixed(0)}
-                      </text>
-                    </g>
-
-                    {/* Track 2 (Right panel) */}
-                    <g>
-                      {/* Panel border */}
-                      <rect x="150" y="33" width="107" height="104" fill="rgba(14, 165, 233, 0.05)" stroke="#10b981" strokeWidth="1.5" />
-                      {/* Glass sheen */}
-                      <line x1="160" y1="40" x2="210" y2="90" stroke="rgba(14, 165, 233, 0.2)" strokeWidth="1.5" />
-                      <line x1="165" y1="38" x2="225" y2="98" stroke="rgba(14, 165, 233, 0.1)" strokeWidth="1" />
-                      {/* Roller indicator at bottom of shutters */}
-                      <circle cx="170" cy="133" r="1.5" fill="#f8fafc" />
-                      <circle cx="237" cy="133" r="1.5" fill="#f8fafc" />
-                      <circle cx="63" cy="133" r="1.5" fill="#f8fafc" />
-                      <circle cx="130" cy="133" r="1.5" fill="#f8fafc" />
-                    </g>
-                  </svg>
-                </div>
-              </div>
+              {/* Dynamic Interactive CAD Wireframe */}
+              <AnnotatedWindowDiagram 
+                dimensions={{ 
+                  outerWidth: calculation.outerDimensionsUsed?.width, 
+                  outerHeight: calculation.outerDimensionsUsed?.height, 
+                  shutterWidth: calculation.calculatedOutputs.shutterWidth, 
+                  shutterHeight: calculation.calculatedOutputs.shutterHeight 
+                }} 
+              />
             </>
           ) : (
             <div className="p-12 glass-panel rounded-2xl border border-slate-800 text-center">

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { db } from '../database/db';
+import { db, saveProfileSeries, logCalculationFeedback } from '../database/db';
 import type { WindowType, HardwareItem } from '../database/db';
+import type { ProfileSystemSeries } from '../types/profile';
 import { 
   Settings, 
   Plus, 
@@ -8,7 +9,8 @@ import {
   Save, 
   Calculator, 
   FolderOpen,
-  Edit2
+  Edit2,
+  Brain
 } from 'lucide-react';
 
 interface TemplateConfigProps {
@@ -209,6 +211,26 @@ export const TemplateConfig: React.FC<TemplateConfigProps> = ({
       alert(`Profile "${profileName}" saved successfully!`);
     } catch (err: any) {
       alert(`Failed to save profile configuration: ${err?.message || err}`);
+    }
+  };
+
+  // Feature to submit actual shop floor cuts for AI self-learning
+  const handleSaveAndLearn = async (profileData: ProfileSystemSeries) => {
+    try {
+      await saveProfileSeries(profileData);
+      
+      // Send formula update to system memory log for model learning
+      await logCalculationFeedback({
+        profileId: profileData.id,
+        inputWidth: testW || 1000,
+        inputHeight: testH || 1000,
+        adjustedFormula: profileData.formulas.sashWidth,
+        userCorrection: 'Manual fine-tune after shop floor prototype testing',
+      });
+
+      alert(`Profile series "${profileData.seriesName}" updated and stored in system learning database!`);
+    } catch (err: any) {
+      alert(`Failed to record AI learning feedback: ${err.message}`);
     }
   };
 
@@ -572,8 +594,39 @@ export const TemplateConfig: React.FC<TemplateConfigProps> = ({
               )}
             </div>
 
-            {/* Actions: Save button */}
-            <div className="flex justify-end">
+            {/* Actions: Save button & AI Learning button */}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  handleSaveAndLearn({
+                    id: editId || `profile-${Date.now()}`,
+                    seriesCode: profileName.toUpperCase().replace(/\s+/g, '-'),
+                    seriesName: profileName || 'Custom Profile System',
+                    type: tracks > 1 ? 'Sliding' : 'Casement',
+                    defaultDeductions: {
+                      frameDeductionWidthMm: 10,
+                      frameDeductionHeightMm: 10,
+                      sashOverlapMm: 25,
+                      glassClearanceMm: glassConstant
+                    },
+                    formulas: {
+                      outerFrameWidth: 'W',
+                      outerFrameHeight: 'H',
+                      sashWidth: widthFormula,
+                      sashHeight: heightFormula,
+                      glassWidth: `SashW - ${glassConstant}`,
+                      glassHeight: `SashH - ${glassConstant}`
+                    },
+                    profiles: []
+                  });
+                }}
+                className="inline-flex items-center gap-2 px-5 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold shadow-lg shadow-purple-600/20 active:scale-95 transition-all cursor-pointer text-sm"
+              >
+                <Brain className="w-4 h-4 text-purple-200" />
+                🎓 Save & Teach AI Model
+              </button>
+
               <button
                 type="submit"
                 className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold shadow-lg shadow-indigo-600/10 active:scale-95 transition-all cursor-pointer text-sm"

@@ -2,10 +2,14 @@
  * Step interface for the calculated output
  */
 export interface CalculatedStep {
+  id?: string;
   step_number: number;
   title: string;
+  title_hi?: string | null;
   instruction: string;
+  instruction_hi?: string | null;
   checkpoint: string | null;
+  step_image_url?: string | null;
 }
 
 /**
@@ -29,10 +33,14 @@ export interface CalculationResult {
  * Interface for raw assembly step template from DB
  */
 export interface AssemblyStepTemplate {
+  id?: string;
   step_number: number;
   title: string;
+  title_hi?: string | null;
   instruction_template: string;
+  instruction_template_hi?: string | null;
   checkpoint_note: string | null;
+  step_image_url?: string | null;
 }
 
 /**
@@ -92,7 +100,7 @@ export function runAntiGravityEngine(
 
     // 3. Populate dynamic variables into structural workshop step directions
     const localizedFactorySteps: CalculatedStep[] = stepsTemplates.map((step) => {
-      let processedText = step.instruction_template
+      const processedText = step.instruction_template
         .replace(/{{outer_W}}/g, W.toString())
         .replace(/{{outer_H}}/g, H.toString())
         .replace(/{{shutter_W}}/g, shutterW.toFixed(1))
@@ -100,11 +108,25 @@ export function runAntiGravityEngine(
         .replace(/{{glass_W}}/g, glassW.toFixed(1))
         .replace(/{{glass_H}}/g, glassH.toFixed(1));
 
+      const processedTextHi = step.instruction_template_hi
+        ? step.instruction_template_hi
+            .replace(/{{outer_W}}/g, W.toString())
+            .replace(/{{outer_H}}/g, H.toString())
+            .replace(/{{shutter_W}}/g, shutterW.toFixed(1))
+            .replace(/{{shutter_H}}/g, shutterH.toFixed(1))
+            .replace(/{{glass_W}}/g, glassW.toFixed(1))
+            .replace(/{{glass_H}}/g, glassH.toFixed(1))
+        : '';
+
       return {
+        id: step.id,
         step_number: step.step_number,
         title: step.title,
+        title_hi: step.title_hi || null,
         instruction: processedText,
-        checkpoint: step.checkpoint_note
+        instruction_hi: processedTextHi || null,
+        checkpoint: step.checkpoint_note,
+        step_image_url: step.step_image_url || null
       };
     });
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Grid3X3, 
-  ArrowLeftRight, 
+import {
+  Grid3X3,
+  ArrowLeftRight,
   TrendingUp,
   Scale
 } from 'lucide-react';
@@ -15,7 +15,7 @@ export const QuickConverters: React.FC = () => {
   const [areaInputMode, setAreaInputMode] = useState<'mm' | 'inch'>('mm');
   const [areaW, setAreaW] = useState<string>('1000');
   const [areaH, setAreaH] = useState<string>('1000');
-  
+
   const [areaSqFt, setAreaSqFt] = useState<number>(10.76);
   const [areaSqM, setAreaSqM] = useState<number>(1.0);
 
@@ -139,23 +139,21 @@ export const QuickConverters: React.FC = () => {
               <Grid3X3 className="w-5 h-5 text-indigo-400" />
               <h3 className="font-bold text-white">Fabricator Area Billing Calculator</h3>
             </div>
-            
+
             <div className="flex bg-slate-950 p-0.5 rounded-lg border border-slate-900 text-xs">
               <button
                 type="button"
                 onClick={() => { setAreaInputMode('mm'); setAreaW('1000'); setAreaH('1000'); }}
-                className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all ${
-                  areaInputMode === 'mm' ? 'bg-slate-900 text-white' : 'text-slate-400'
-                }`}
+                className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all ${areaInputMode === 'mm' ? 'bg-slate-900 text-white' : 'text-slate-400'
+                  }`}
               >
                 mm
               </button>
               <button
                 type="button"
                 onClick={() => { setAreaInputMode('inch'); setAreaW('36'); setAreaH('36'); }}
-                className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all ${
-                  areaInputMode === 'inch' ? 'bg-slate-900 text-white' : 'text-slate-400'
-                }`}
+                className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all ${areaInputMode === 'inch' ? 'bg-slate-900 text-white' : 'text-slate-400'
+                  }`}
               >
                 Inches
               </button>

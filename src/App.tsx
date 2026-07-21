@@ -5,6 +5,10 @@ import { AssemblySteps } from './views/AssemblySteps';
 import { TemplateConfig } from './views/TemplateConfig';
 import { WarehouseStore } from './views/WarehouseStore';
 import { QuickConverters } from './views/QuickConverters';
+import SettingsView from './views/Settings';
+import { InstallationGuide } from './views/InstallationGuide';
+import { Designs } from './views/Designs';
+import { AIDesigner } from './views/AIDesigner';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
 import { 
@@ -18,7 +22,11 @@ import {
   Database,
   Menu,
   X,
-  Sparkles
+  Sparkles,
+  SlidersHorizontal,
+  Compass,
+  Ruler,
+  Wand2
 } from 'lucide-react';
 
 interface User {
@@ -84,10 +92,14 @@ export default function App() {
   // Navigation Items
   const navItems = [
     { id: 'dashboard', label: 'Fitter Dashboard', icon: LayoutDashboard },
+    { id: 'ai-designer', label: 'AI Designer Studio', icon: Wand2 },
     { id: 'assembly', label: 'Live Assembly Steps', icon: ListOrdered },
-    { id: 'configurator', label: 'Template Configurator', icon: Settings },
+    { id: 'configurator', label: 'Template Configurator', icon: SlidersHorizontal },
     { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
     { id: 'converters', label: 'Quick Converters Grid', icon: Grid3X3 },
+    { id: 'installation', label: 'Installation Guide', icon: Compass },
+    { id: 'designs', label: 'Designs Studio', icon: Ruler },
+    { id: 'settings', label: 'System Settings', icon: Settings },
   ];
 
   return (
@@ -97,7 +109,7 @@ export default function App() {
       <div className="absolute bottom-10 left-64 w-80 h-80 rounded-full bg-emerald-500/5 blur-[100px] pointer-events-none"></div>
 
       {/* SIDEBAR FOR DESKTOP */}
-      <aside className="hidden md:flex flex-col w-72 bg-slate-950 border-r border-slate-900 z-20 sticky top-0 h-screen">
+      <aside className="hidden md:flex flex-col w-72 bg-slate-950 border-r border-slate-900 z-20 sticky top-0 h-screen no-print">
         {/* Brand Header */}
         <div className="h-20 flex items-center px-6 border-b border-slate-900 bg-slate-950/60 backdrop-blur-md">
           <div className="flex items-center gap-3">
@@ -152,7 +164,7 @@ export default function App() {
           <div className="flex items-center gap-2 mb-3 px-2 text-[11px] text-slate-400">
             <Database className="w-3.5 h-3.5 text-indigo-500" />
             <span className="truncate">
-              Mode: {db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
+              Mode: {db.isLocalServerEnabled() ? 'Local SQL (DuckDB)' : db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
             </span>
           </div>
 
@@ -168,7 +180,7 @@ export default function App() {
 
       {/* MOBILE HEADER & NAVIGATION */}
       <div className="md:hidden w-full flex flex-col min-h-screen">
-        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 z-30 sticky top-0">
+        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 z-30 sticky top-0 no-print">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400">
               <Sparkles className="w-5 h-5" />
@@ -261,6 +273,8 @@ export default function App() {
     switch (activeTab) {
       case 'dashboard':
         return <Dashboard {...props} />;
+      case 'ai-designer':
+        return <AIDesigner />;
       case 'assembly':
         return <AssemblySteps {...props} />;
       case 'configurator':
@@ -269,6 +283,12 @@ export default function App() {
         return <WarehouseStore />;
       case 'converters':
         return <QuickConverters />;
+      case 'installation':
+        return <InstallationGuide />;
+      case 'designs':
+        return <Designs />;
+      case 'settings':
+        return <SettingsView />;
       default:
         return <Dashboard {...props} />;
     }

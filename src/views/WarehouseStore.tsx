@@ -11,7 +11,9 @@ import {
   Search, 
   X,
   BadgeAlert,
-  ClipboardList
+  ClipboardList,
+  Upload,
+  Download
 } from 'lucide-react';
 
 export const WarehouseStore: React.FC = () => {
@@ -119,6 +121,140 @@ export const WarehouseStore: React.FC = () => {
     }
   };
 
+  const parseCSV = (text: string) => {
+    const lines = text.split(/\r?\n/).filter(line => line.trim() !== '');
+    if (lines.length === 0) return [];
+    
+    const firstLine = lines[0].toLowerCase();
+    let headers = ['item_name', 'item_name_hi', 'item_type', 'item_type_hi', 'color', 'current_stock', 'min_stock_alert'];
+    let dataLines = lines;
+    
+    const isHeader = firstLine.includes('item_name') || firstLine.includes('item_type') || firstLine.includes('stock');
+    if (isHeader) {
+      headers = lines[0].split(',').map(h => h.trim().replace(/^["']|["']$/g, '').toLowerCase());
+      dataLines = lines.slice(1);
+    }
+    
+    const results: any[] = [];
+    for (const line of dataLines) {
+      const values: string[] = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"' || char === "'") {
+          inQuotes = !inQuotes;
+        } else if (char === ',' && !inQuotes) {
+          values.push(current.trim());
+          current = '';
+        } else {
+          current += char;
+        }
+      }
+      values.push(current.trim());
+      
+      const item: any = {};
+      headers.forEach((header, idx) => {
+        let val = values[idx] || '';
+        val = val.replace(/^["']|["']$/g, '');
+        item[header] = val;
+      });
+      results.push(item);
+    }
+    return results;
+  };
+
+  const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const text = evt.target?.result as string;
+      if (!text) return;
+
+      try {
+        const parsed = parseCSV(text);
+        if (parsed.length === 0) {
+          alert("No items found in CSV file.");
+          return;
+        }
+
+        let importCount = 0;
+        for (const raw of parsed) {
+          const item_name = raw.item_name || raw.name || '';
+          if (!item_name) continue;
+
+          const current_stock = parseInt(raw.current_stock || raw.stock || '0', 10);
+          const min_stock_alert = parseInt(raw.min_stock_alert || raw.min_stock || '10', 10);
+
+          const savedItem = await db.saveHardwareItem({
+            item_name: item_name,
+            item_name_hi: raw.item_name_hi || null,
+            item_type: raw.item_type || raw.type || 'Roller',
+            item_type_hi: raw.item_type_hi || null,
+            color: raw.color || 'Black',
+            wireframe_url: null,
+            current_stock: isNaN(current_stock) ? 0 : current_stock,
+            min_stock_alert: isNaN(min_stock_alert) ? 10 : min_stock_alert
+          });
+
+          if (current_stock > 0) {
+            await db.addTransaction({
+              hardware_id: savedItem.id,
+              transaction_type: 'IN',
+              quantity: current_stock,
+              fitter_or_source: 'CSV Bulk Import',
+              notes: 'Imported via CSV file.'
+            });
+          }
+          importCount++;
+        }
+
+        alert(`Successfully imported ${importCount} hardware items!`);
+        await loadData();
+      } catch (err: any) {
+        alert("CSV Import error: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+    // Reset file input value
+    e.target.value = '';
+  };
+
+  const handleExportCSV = () => {
+    if (inventory.length === 0) {
+      alert("No inventory data to export.");
+      return;
+    }
+
+    const headers = ['item_name', 'item_name_hi', 'item_type', 'item_type_hi', 'color', 'current_stock', 'min_stock_alert'];
+    const csvRows = [headers.join(',')];
+
+    for (const item of inventory) {
+      const row = [
+        `"${item.item_name.replace(/"/g, '""')}"`,
+        item.item_name_hi ? `"${item.item_name_hi.replace(/"/g, '""')}"` : '',
+        `"${item.item_type.replace(/"/g, '""')}"`,
+        item.item_type_hi ? `"${item.item_type_hi.replace(/"/g, '""')}"` : '',
+        `"${item.color.replace(/"/g, '""')}"`,
+        item.current_stock,
+        item.min_stock_alert
+      ];
+      csvRows.push(row.join(','));
+    }
+
+    const csvContent = csvRows.join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `warehouse_inventory_export_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const getHardwareTypesList = () => {
     const list = new Set(inventory.map(i => i.item_type));
     return ['All', ...Array.from(list)];
@@ -145,12 +281,35 @@ export const WarehouseStore: React.FC = () => {
           <h2 className="text-2xl font-bold font-display text-white">Warehouse Store Hub</h2>
           <p className="text-sm text-slate-400">Track raw hardware stock counts, inward supply restock, and outbound fitter allocations.</p>
         </div>
-        <button
-          onClick={() => setActiveModal('create')}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold shadow-lg shadow-indigo-600/10 active:scale-95 transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Add Hardware Item
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Export CSV */}
+          <button
+            onClick={handleExportCSV}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 border border-slate-800 text-slate-350 hover:text-white rounded-xl text-xs font-semibold active:scale-95 transition-all cursor-pointer shadow-md"
+          >
+            <Download className="w-3.5 h-3.5 text-indigo-400" />
+            Export CSV
+          </button>
+          
+          {/* Import CSV */}
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 border border-slate-800 text-slate-350 hover:text-white rounded-xl text-xs font-semibold active:scale-95 transition-all cursor-pointer shadow-md">
+            <Upload className="w-3.5 h-3.5 text-indigo-400" />
+            Import CSV
+            <input
+              type="file"
+              accept=".csv"
+              onChange={handleImportCSV}
+              className="hidden"
+            />
+          </label>
+
+          <button
+            onClick={() => setActiveModal('create')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold shadow-lg shadow-indigo-600/10 active:scale-95 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Add Hardware Item
+          </button>
+        </div>
       </div>
 
       {/* Summary Row */}
