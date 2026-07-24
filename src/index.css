@@ -68,3 +68,210 @@ body {
 .animate-accent-pulse {
   animation: accent-pulse 4s infinite ease-in-out;
 }
+
+/* Light Mode Theme Overrides */
+.light {
+  --color-brand-bg: #f9fafb;
+  --color-brand-panel: rgba(255, 255, 255, 0.8);
+  --color-brand-border: rgba(0, 0, 0, 0.08);
+  --color-brand-accent: #4f46e5;
+  --color-brand-accent-glow: rgba(79, 70, 229, 0.08);
+  color-scheme: light;
+}
+
+.light body {
+  color: #1f2937;
+}
+
+/* Background class overrides */
+.light .bg-slate-950 {
+  background-color: #ffffff;
+}
+.light .bg-slate-900 {
+  background-color: #f3f4f6;
+}
+.light .bg-slate-950\/60 {
+  background-color: rgba(255, 255, 255, 0.6);
+}
+.light .bg-slate-950\/40 {
+  background-color: rgba(255, 255, 255, 0.4);
+}
+.light .bg-slate-950\/80 {
+  background-color: rgba(255, 255, 255, 0.8);
+}
+.light .bg-slate-950\/90 {
+  background-color: rgba(255, 255, 255, 0.9);
+}
+.light .bg-slate-900\/60 {
+  background-color: rgba(243, 244, 246, 0.6);
+}
+.light .bg-slate-900\/40 {
+  background-color: rgba(243, 244, 246, 0.4);
+}
+.light .bg-slate-900\/20 {
+  background-color: rgba(243, 244, 246, 0.2);
+}
+
+/* Border class overrides */
+.light .border-slate-900 {
+  border-color: #e5e7eb;
+}
+.light .border-slate-800 {
+  border-color: #e5e7eb;
+}
+.light .border-slate-800\/80 {
+  border-color: rgba(229, 231, 235, 0.8);
+}
+.light .border-slate-850 {
+  border-color: #e5e7eb;
+}
+.light .border-slate-700 {
+  border-color: #d1d5db;
+}
+
+/* Text class overrides */
+.light .text-slate-50 {
+  color: #0f172a;
+}
+.light .text-slate-100 {
+  color: #0f172a;
+}
+.light .text-slate-200 {
+  color: #111827;
+}
+.light .text-slate-300 {
+  color: #1f2937;
+}
+.light .text-slate-400 {
+  color: #4b5563;
+}
+.light .text-slate-500 {
+  color: #6b7280;
+}
+.light .text-white {
+  color: #0f172a;
+}
+.light .placeholder-slate-500::placeholder {
+  color: #9ca3af;
+}
+.light .placeholder-slate-600::placeholder {
+  color: #9ca3af;
+}
+
+/* Accent status text overrides for readability */
+.light .text-indigo-400 {
+  color: #4f46e5;
+}
+.light .text-emerald-400 {
+  color: #059669;
+}
+.light .text-cyan-400 {
+  color: #0891b2;
+}
+.light .text-amber-400 {
+  color: #d97706;
+}
+.light .text-red-400 {
+  color: #dc2626;
+}
+.light .text-purple-400 {
+  color: #7c3aed;
+}
+
+/* Status backgrounds / borders */
+.light .bg-indigo-500\/10 {
+  background-color: rgba(79, 70, 229, 0.08);
+}
+.light .border-indigo-500\/20 {
+  border-color: rgba(79, 70, 229, 0.2);
+}
+.light .bg-indigo-600\/20 {
+  background-color: rgba(79, 70, 229, 0.12);
+}
+.light .border-indigo-500\/30 {
+  border-color: rgba(79, 70, 229, 0.3);
+}
+.light .bg-emerald-500\/10 {
+  background-color: rgba(5, 150, 105, 0.08);
+}
+.light .border-emerald-500\/20 {
+  border-color: rgba(5, 150, 105, 0.2);
+}
+.light .bg-amber-500\/10 {
+  background-color: rgba(217, 119, 6, 0.08);
+}
+.light .border-amber-500\/20 {
+  border-color: rgba(217, 119, 6, 0.2);
+}
+.light .bg-red-500\/10 {
+  background-color: rgba(220, 38, 38, 0.08);
+}
+.light .border-red-500\/20 {
+  border-color: rgba(220, 38, 38, 0.2);
+}
+.light .bg-purple-500\/10 {
+  background-color: rgba(124, 58, 237, 0.08);
+}
+.light .border-purple-500\/20 {
+  border-color: rgba(124, 58, 237, 0.2);
+}
+
+/* Hover overrides */
+.light .hover\:bg-slate-900:hover {
+  background-color: #f3f4f6;
+}
+.light .hover\:text-slate-200:hover {
+  color: #111827;
+}
+.light .hover\:bg-slate-850:hover {
+  background-color: #e5e7eb;
+}
+.light .hover\:text-white:hover {
+  color: #0f172a;
+}
+.light .hover\:bg-red-500\/10:hover {
+  background-color: rgba(220, 38, 38, 0.1);
+}
+.light .hover\:text-red-400:hover {
+  color: #dc2626;
+}
+
+/* Ensure solid components (buttons, badges) retain light text colors */
+.light .bg-indigo-600,
+.light .bg-indigo-500,
+.light .bg-purple-650,
+.light .bg-purple-600,
+.light .bg-purple-500,
+.light .bg-emerald-600,
+.light .bg-emerald-500,
+.light .bg-red-500,
+.light .bg-red-600,
+.light button.bg-indigo-600,
+.light button.bg-purple-600,
+.light button.bg-indigo-500,
+.light .shadow-indigo-600\/20 {
+  color: #ffffff !important;
+}
+
+.light .bg-indigo-600 *,
+.light .bg-indigo-500 *,
+.light .bg-purple-600 *,
+.light .bg-purple-500 *,
+.light .bg-emerald-600 *,
+.light .bg-emerald-500 *,
+.light .bg-red-500 *,
+.light .bg-red-600 * {
+  color: #ffffff !important;
+}
+
+/* Scrollbar adjustment */
+.light ::-webkit-scrollbar-track {
+  background: rgba(243, 244, 246, 0.5);
+}
+.light ::-webkit-scrollbar-thumb {
+  background: rgba(79, 70, 229, 0.2);
+}
+.light ::-webkit-scrollbar-thumb:hover {
+  background: rgba(79, 70, 229, 0.4);
+}
+

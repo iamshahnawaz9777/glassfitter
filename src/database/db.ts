@@ -151,13 +151,13 @@ const DEFAULT_HARDWARE_MAPPINGS: WindowHardwareMapping[] = [
   { id: 'm-2', window_type_id: 'wt-1', hardware_id: 'hw-3', quantity_required: 1 },
   { id: 'm-3', window_type_id: 'wt-1', hardware_id: 'hw-5', quantity_required: 8 },
   { id: 'm-4', window_type_id: 'wt-1', hardware_id: 'hw-6', quantity_required: 16 },
-  
+
   // Mappings for wt-2 (2-Track)
   { id: 'm-5', window_type_id: 'wt-2', hardware_id: 'hw-1', quantity_required: 4 },
   { id: 'm-6', window_type_id: 'wt-2', hardware_id: 'hw-4', quantity_required: 1 },
   { id: 'm-7', window_type_id: 'wt-2', hardware_id: 'hw-5', quantity_required: 4 },
   { id: 'm-8', window_type_id: 'wt-2', hardware_id: 'hw-6', quantity_required: 8 },
-  
+
   // Mappings for wt-3 (Fixed)
   { id: 'm-9', window_type_id: 'wt-3', hardware_id: 'hw-4', quantity_required: 1 },
   { id: 'm-10', window_type_id: 'wt-3', hardware_id: 'hw-6', quantity_required: 6 }
@@ -442,14 +442,14 @@ class LocalDatabase {
     let allMappings = this.getHardwareMappings();
     // Clear old mappings for this window type
     allMappings = allMappings.filter(m => m.window_type_id !== windowTypeId);
-    
+
     // Add new ones
     const newMappings = mappings.map(m => ({
       ...m,
       id: `m-${Math.random().toString(36).substr(2, 9)}`
     }));
     allMappings.push(...newMappings);
-    
+
     localStorage.setItem('wt_hardware_mapping', JSON.stringify(allMappings));
   }
 

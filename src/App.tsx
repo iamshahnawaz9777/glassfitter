@@ -26,7 +26,9 @@ import {
   SlidersHorizontal,
   Compass,
   Ruler,
-  Wand2
+  Wand2,
+  Sun,
+  Moon
 } from 'lucide-react';
 
 interface User {
@@ -39,6 +41,19 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    return (localStorage.getItem('theme') as 'light' | 'dark') || 'dark';
+  });
+
+  useEffect(() => {
+    const root = window.document.documentElement;
+    if (theme === 'light') {
+      root.classList.add('light');
+    } else {
+      root.classList.remove('light');
+    }
+    localStorage.setItem('theme', theme);
+  }, [theme]);
   
   // Shared state for calculations (preserving input across tab switches)
   const [windowProfiles, setWindowProfiles] = useState<WindowType[]>([]);
@@ -84,6 +99,11 @@ export default function App() {
     localStorage.removeItem('wt_session_user');
   };
 
+  const isPrintReportUrl = window.location.search.includes('printReport=true');
+  if (isPrintReportUrl) {
+    return <Designs />;
+  }
+
   if (!user) {
     return <AuthScreen onLoginSuccess={handleLoginSuccess} />;
   }
@@ -103,7 +123,7 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex bg-brand-bg text-slate-100 font-sans">
+    <div className="min-h-screen flex flex-col md:flex-row bg-brand-bg text-slate-100 font-sans">
       {/* Background Neon Blur Elements */}
       <div className="absolute top-10 right-10 w-80 h-80 rounded-full bg-indigo-500/5 blur-[100px] pointer-events-none"></div>
       <div className="absolute bottom-10 left-64 w-80 h-80 rounded-full bg-emerald-500/5 blur-[100px] pointer-events-none"></div>
@@ -117,7 +137,11 @@ export default function App() {
               <Sparkles className="w-6 h-6 animate-pulse" />
             </div>
             <div>
-              <span className="font-bold text-lg font-display bg-gradient-to-r from-white via-indigo-200 to-indigo-400 bg-clip-text text-transparent">
+              <span className={`font-bold text-lg font-display bg-clip-text text-transparent bg-gradient-to-r ${
+                theme === 'light'
+                  ? 'from-indigo-700 via-indigo-500 to-indigo-800'
+                  : 'from-white via-indigo-200 to-indigo-400'
+              }`}>
                 AntiGravity Suite
               </span>
               <span className="block text-[10px] text-slate-500 tracking-wider font-semibold uppercase">
@@ -168,6 +192,22 @@ export default function App() {
             </span>
           </div>
 
+          {/* Theme Changer Toggle Button */}
+          <button
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl border border-slate-800 hover:bg-slate-900 text-xs font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer mb-2"
+          >
+            <div className="flex items-center gap-2">
+              {theme === 'light' ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-indigo-400" />}
+              <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>
+            </div>
+            <div className="w-8 h-4 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
+              <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-indigo-500 transition-all duration-200 ${
+                theme === 'light' ? 'right-0.5' : 'left-0.5'
+              }`} />
+            </div>
+          </button>
+
           <button
             onClick={handleLogout}
             className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-800 hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 text-xs font-medium text-slate-400 transition-all active:scale-95 cursor-pointer"
@@ -179,13 +219,17 @@ export default function App() {
       </aside>
 
       {/* MOBILE HEADER & NAVIGATION */}
-      <div className="md:hidden w-full flex flex-col min-h-screen">
-        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 z-30 sticky top-0 no-print">
+      <div className="md:hidden w-full flex flex-col no-print z-30">
+        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 sticky top-0">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400">
               <Sparkles className="w-5 h-5" />
             </div>
-            <span className="font-bold text-md font-display text-white">
+            <span className={`font-bold text-md font-display bg-clip-text text-transparent bg-gradient-to-r ${
+              theme === 'light'
+                ? 'from-indigo-700 via-indigo-500 to-indigo-800'
+                : 'from-white via-indigo-200 to-indigo-400'
+            }`}>
               AntiGravity Suite
             </span>
           </div>
@@ -231,6 +275,22 @@ export default function App() {
                   <p className="text-xs text-indigo-400">{user.role}</p>
                 </div>
               </div>
+              {/* Mobile Theme Switcher Toggle */}
+              <button
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 hover:bg-slate-900 text-sm font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer mb-3"
+              >
+                <div className="flex items-center gap-2.5">
+                  {theme === 'light' ? <Sun className="w-5 h-5 text-amber-500" /> : <Moon className="w-5 h-5 text-indigo-400" />}
+                  <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>
+                </div>
+                <div className="w-9 h-5 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
+                  <div className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-indigo-500 transition-all duration-200 ${
+                    theme === 'light' ? 'right-0.5' : 'left-0.5'
+                  }`} />
+                </div>
+              </button>
+
               <button
                 onClick={handleLogout}
                 className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/10 text-red-400 text-sm font-medium transition-all"
@@ -241,15 +301,10 @@ export default function App() {
             </div>
           </div>
         )}
-
-        {/* MOBILE VIEW CONTAINER */}
-        <main className="flex-1 p-4 overflow-y-auto max-w-full">
-          {renderView()}
-        </main>
       </div>
 
-      {/* DESKTOP CONTENT CONTAINER */}
-      <main className="hidden md:block flex-1 p-8 overflow-y-auto max-h-screen">
+      {/* SINGLE RESPONSIVE CONTENT CONTAINER */}
+      <main className="flex-1 p-4 md:p-8 overflow-y-auto max-h-screen w-full">
         {renderView()}
       </main>
     </div>

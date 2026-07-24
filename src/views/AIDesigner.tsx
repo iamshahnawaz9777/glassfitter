@@ -4,25 +4,13 @@ import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 import { db } from '../database/db';
 import { askGlassAI } from '../utils/aiService';
 import { Designs } from './Designs';
-import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
 import { 
   Sparkles, 
   Wand2, 
   Ruler, 
-  Layers, 
   Palette, 
-  Check, 
-  ArrowRight, 
-  RefreshCw, 
-  Sliders, 
-  FileText, 
-  Printer, 
-  ShieldCheck, 
   Box, 
-  Grid,
-  Info,
-  CheckCircle2,
-  Edit3
+  Grid
 } from 'lucide-react';
 
 export const AIDesigner: React.FC = () => {
@@ -34,12 +22,12 @@ export const AIDesigner: React.FC = () => {
   const [type, setType] = useState<'door' | 'window'>('door');
   const [seriesId, setSeriesId] = useState<string>('nakoda-s27');
   const [preset, setPreset] = useState<string>('sliding-2');
-  const [globalGlass, setGlobalGlass] = useState<string>('5 MM CLEAR FLOAT GLASS');
+  const [globalGlass] = useState<string>('5 MM CLEAR FLOAT GLASS');
   const [panelGlass1, setPanelGlass1] = useState<string>('5 MM CLEAR FLOAT GLASS');
   const [panelGlass2, setPanelGlass2] = useState<string>('SS 304 FLY MESH');
   const [frameColor, setFrameColor] = useState<string>('#1e293b');
   const [frameColorName, setFrameColorName] = useState<string>('Charcoal');
-  const [location, setLocation] = useState<string>('Main Balcony');
+  const [location] = useState<string>('Main Balcony');
   const [customPrompt, setCustomPrompt] = useState<string>('');
   
   // AI Loading & Analysis State
