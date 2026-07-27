@@ -5,6 +5,7 @@ import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 import { db } from '../database/db';
 import { askGlassAI } from '../utils/aiService';
 import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
+import { GlassCutTool } from './GlassCutTool';
 import {
   Plus,
   Search,
@@ -37,7 +38,10 @@ import {
   Sparkles,
   Image,
   Camera,
-  ExternalLink
+  ExternalLink,
+  Scissors,
+  Hand,
+  MousePointer
 } from 'lucide-react';
 
 interface PanelConfig {
@@ -88,6 +92,21 @@ interface Design {
   paneWidthMode?: 'auto' | 'manual';
   customPaneWidths?: number[];
   customReport?: CustomReport;
+  x?: number;
+  y?: number;
+  bendHeight?: number;
+  additionalFrames?: {
+    id: string;
+    width: number;
+    height: number;
+    preset: string;
+    x: number;
+    y: number;
+    type: 'door' | 'window';
+    panelConfigs?: PanelConfig[];
+    bendHeight?: number;
+    frameThickness?: number;
+  }[];
 }
 
 // Seed default designs
@@ -144,7 +163,13 @@ const DEFAULT_DESIGNS: Design[] = [
   }
 ];
 
-export function Designs({ printMode = false }: { printMode?: boolean }) {
+interface DesignsProps {
+  printMode?: boolean;
+  isAppFullScreen?: boolean;
+  setIsAppFullScreen?: (full: boolean) => void;
+}
+
+export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFullScreen }: DesignsProps) {
   const [designs, setDesigns] = useState<Design[]>([]);
   const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog'>('project');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -291,7 +316,7 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render'>('presets');
+  const [activeEditorTab, setActiveEditorTab] = useState<'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('presets');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
@@ -307,6 +332,140 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
   const [aiReferenceImage, setAiReferenceImage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number; rotX: number; rotY: number }>({ x: 0, y: 0, rotX: 0, rotY: 0 });
+
+  // Multi-frame design states
+  const [isAddingFrame, setIsAddingFrame] = useState<boolean>(false);
+  const [newFrameWidth, setNewFrameWidth] = useState<number>(600);
+  const [newFrameHeight, setNewFrameHeight] = useState<number>(1000);
+  const [newFramePreset, setNewFramePreset] = useState<string>('fixed-1');
+  const [currentTool, setCurrentTool] = useState<'select' | 'hand'>('select');
+  const [activeDragFrame, setActiveDragFrame] = useState<{ type: 'main' | 'sub'; index?: number } | null>(null);
+  const [frameDragStart, setFrameDragStart] = useState<{ x: number; y: number; frameX: number; frameY: number } | null>(null);
+
+  const handleFrameMouseDown = (e: React.MouseEvent, type: 'main' | 'sub', index?: number) => {
+    if (currentTool !== 'hand') return; // Only drag when hand tool is active
+    e.stopPropagation();
+    e.preventDefault();
+
+    let initialX = 0;
+    let initialY = 0;
+
+    if (type === 'main') {
+      initialX = editingDesign?.x || 0;
+      initialY = editingDesign?.y || 0;
+    } else if (type === 'sub' && index !== undefined && editingDesign?.additionalFrames) {
+      const f = editingDesign.additionalFrames[index];
+      if (f) {
+        initialX = f.x;
+        initialY = f.y;
+      }
+    }
+
+    setActiveDragFrame({ type, index });
+    setFrameDragStart({
+      x: e.clientX,
+      y: e.clientY,
+      frameX: initialX,
+      frameY: initialY
+    });
+  };
+
+  const handleSvgMouseMove = (e: React.MouseEvent) => {
+    if (!activeDragFrame || !frameDragStart || !editingDesign) return;
+
+    // Calculate delta in screen pixels
+    const dx = e.clientX - frameDragStart.x;
+    const dy = e.clientY - frameDragStart.y;
+
+    // Convert screen pixels delta to design mm using scale
+    const addFrames = editingDesign.additionalFrames || [];
+    const minX = Math.min(0, editingDesign.x || 0, ...addFrames.map(f => f.x));
+    const maxX = Math.max(editingDesign.width, (editingDesign.x || 0) + editingDesign.width, ...addFrames.map(f => f.x + f.width));
+    const minY = Math.min(0, editingDesign.y || 0, ...addFrames.map(f => f.y));
+    const maxY = Math.max(editingDesign.height, (editingDesign.y || 0) + editingDesign.height, ...addFrames.map(f => f.y + f.height));
+    const totalW = maxX - minX;
+    const totalH = maxY - minY;
+    const canvasMax = 340;
+    const maxVal = Math.max(totalW, totalH);
+    const baseScale = canvasMax / maxVal;
+    const scale = baseScale * (zoomLevel / 100);
+
+    // Convert dx and dy from pixels to mm
+    const deltaX = dx / scale;
+    const deltaY = dy / scale;
+
+    const newX = Math.round(frameDragStart.frameX + deltaX);
+    const newY = Math.round(frameDragStart.frameY + deltaY);
+
+    if (activeDragFrame.type === 'main') {
+      updateProperties({
+        x: newX,
+        y: newY
+      });
+    } else if (activeDragFrame.type === 'sub' && activeDragFrame.index !== undefined && editingDesign.additionalFrames) {
+      const updatedFrames = editingDesign.additionalFrames.map((f, i) => {
+        if (i === activeDragFrame.index) {
+          return { ...f, x: newX, y: newY };
+        }
+        return f;
+      });
+      updateProperties({
+        additionalFrames: updatedFrames
+      });
+    }
+  };
+
+  const handleSvgMouseUp = () => {
+    setActiveDragFrame(null);
+    setFrameDragStart(null);
+  };
+
+  const handleDeleteSubFrame = (index: number) => {
+    if (!editingDesign || !editingDesign.additionalFrames) return;
+    const updatedFrames = editingDesign.additionalFrames.filter((_, i) => i !== index);
+    updateProperties({
+      additionalFrames: updatedFrames
+    });
+  };
+
+  const handleAddFrameConfirm = () => {
+    if (!editingDesign) return;
+
+    const addFrames = editingDesign.additionalFrames || [];
+    const newX = editingDesign.width + 100;
+    const newY = 0;
+    
+    const newFrame = {
+      id: `frame-${Math.random().toString(36).substr(2, 9)}`,
+      width: newFrameWidth,
+      height: newFrameHeight,
+      preset: newFramePreset,
+      x: newX,
+      y: newY,
+      type: newFramePreset.includes('door') ? 'door' as const : 'window' as const,
+      bendHeight: 0,
+      frameThickness: editingDesign.profileWidth
+    };
+
+    const tempDesignWithConfig = ensurePanelConfigs({
+      ...editingDesign,
+      width: newFrameWidth,
+      height: newFrameHeight,
+      preset: newFramePreset,
+      panelConfigs: undefined
+    });
+
+    const finalFrame = {
+      ...newFrame,
+      panelConfigs: tempDesignWithConfig.panelConfigs
+    };
+
+    updateProperties({
+      additionalFrames: [...addFrames, finalFrame]
+    });
+
+    setIsAddingFrame(false);
+  };
 
   useEffect(() => {
     if (activeEditorTab === 'ai_render' && editingDesign && !aiPrompt) {
@@ -604,24 +763,36 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
   // Price Calculation Engine
   const calculatePrice = (d: Design): number => {
-    const areaSqM = (d.width / 1000) * (d.height / 1000);
-    const perimeterM = ((d.width + d.height) * 2) / 1000;
+    const calculateSingleFramePrice = (w: number, h: number, preset: string, tracks: number, profileWidth: number, glass: string, colorName: string, qty: number): number => {
+      const areaSqM = (w / 1000) * (h / 1000);
+      const perimeterM = ((w + h) * 2) / 1000;
 
-    let seriesRate = 1200; // base rate per sqm
-    if (d.series.includes('TELESCOPIC')) seriesRate = 1800;
+      let seriesRate = 1200;
+      if (preset.toUpperCase().includes('TELESCOPIC')) seriesRate = 1800;
 
-    let glassRate = 600;
-    if (d.glass.includes('BLACK')) glassRate = 900;
-    if (d.glass.includes('12 MM')) glassRate = 1500;
-    if (d.glass.includes('TOUGHENED')) glassRate += 400;
+      let glassRate = 600;
+      if (glass.toUpperCase().includes('BLACK')) glassRate = 900;
+      if (glass.toUpperCase().includes('12 MM')) glassRate = 1500;
+      if (glass.toUpperCase().includes('TOUGHENED')) glassRate += 400;
 
-    const rollerCount = d.tracks * 2;
-    const rollerCost = rollerCount * 250;
-    const lockCost = d.qty * 800;
-    const colorFactor = d.colorName === 'Custom' ? 1.2 : 1.0;
+      const rollerCount = tracks * 2;
+      const rollerCost = rollerCount * 250;
+      const lockCost = qty * 800;
+      const colorFactor = colorName === 'Custom' ? 1.2 : 1.0;
 
-    const baseCost = (areaSqM * seriesRate) + (areaSqM * glassRate) + (perimeterM * d.profileWidth * 10) + rollerCost + lockCost;
-    return parseFloat((baseCost * colorFactor).toFixed(2));
+      return (areaSqM * seriesRate) + (areaSqM * glassRate) + (perimeterM * profileWidth * 10) + rollerCost + lockCost;
+    };
+
+    let totalCost = calculateSingleFramePrice(d.width, d.height, d.preset, d.tracks, d.profileWidth, d.glass, d.colorName, d.qty);
+
+    const addFrames = d.additionalFrames || [];
+    addFrames.forEach(f => {
+      const fTracks = f.preset.includes('-2') ? 2 : f.preset.includes('-3') ? 3 : f.preset.includes('-4') ? 4 : 1;
+      const fThickness = f.frameThickness !== undefined ? f.frameThickness : d.profileWidth;
+      totalCost += calculateSingleFramePrice(f.width, f.height, f.preset, fTracks, fThickness, d.glass, d.colorName, d.qty);
+    });
+
+    return parseFloat((totalCost).toFixed(2));
   };
 
   const triggerSaveDesign = () => {
@@ -766,23 +937,24 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
   // SVG Renderer helper for the CAD diagram and the card preview
   const renderSVGDiagram = (d: Design, isCard: boolean = false) => {
-    const basePaneWidths = getPaneWidths(d);
+    const addFrames = (!isCard && d.additionalFrames) ? d.additionalFrames : [];
 
-    // Reverse panels visually if looking from the outside (mirror layout)
-    const paneWidths = isCard || isInsideView ? basePaneWidths : [...basePaneWidths].reverse();
-    const paneOffsets = getPaneOffsets(d, paneWidths, panelDisplacement, isCard);
+    const minX = Math.min(0, d.x || 0, ...addFrames.map(f => f.x));
+    const maxX = Math.max(d.width, (d.x || 0) + d.width, ...addFrames.map(f => f.x + f.width));
+    const minY = Math.min(0, d.y || 0, ...addFrames.map(f => f.y));
+    const maxY = Math.max(d.height, (d.y || 0) + d.height, ...addFrames.map(f => f.y + f.height));
 
-    const height = d.height;
+    const totalW = maxX - minX;
+    const totalH = maxY - minY;
 
     // Base scale sizing
     const canvasMax = isCard ? 120 : 340;
-    const maxVal = Math.max(d.width, height);
+    const maxVal = Math.max(totalW, totalH);
     const baseScale = canvasMax / maxVal;
-    // Apply zoom level dynamically to scale when in editor
     const scale = baseScale * (isCard ? 1 : zoomLevel / 100);
 
-    const svgW = d.width * scale;
-    const svgH = height * scale;
+    const svgW = totalW * scale;
+    const svgH = totalH * scale;
 
     const offX = isCard ? 15 : 60;
     const offY = isCard ? 10 : 40;
@@ -791,11 +963,213 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
     const outerH = svgH + (offY * 2) + (isCard ? 0 : 70);
 
     const strokeColor = d.color;
-    const configs = d.panelConfigs || [];
-    const renderConfigs = isCard || isInsideView ? configs : [...configs].reverse();
+
+    const getArchPath = (W: number, H: number, A: number, inset: number) => {
+      const x1 = inset;
+      const x2 = W - inset;
+      const yBottom = H - inset;
+      const yShoulder = A + inset;
+      const yPeak = inset;
+      
+      return `M ${x1},${yBottom} L ${x1},${yShoulder} Q ${W/2},${yPeak} ${x2},${yShoulder} L ${x2},${yBottom} Z`;
+    };
+
+    const renderSingleFrame = (
+      frameWidthVal: number,
+      frameHeightVal: number,
+      framePreset: string,
+      framePanelConfigs: PanelConfig[] | undefined,
+      isSub: boolean,
+      subIndex?: number
+    ) => {
+      const frameBendVal = isSub 
+        ? (addFrames[subIndex!]?.bendHeight || 0) 
+        : (d.bendHeight || 0);
+      const frameThicknessVal = isSub 
+        ? (addFrames[subIndex!]?.frameThickness !== undefined ? addFrames[subIndex!]?.frameThickness : d.profileWidth)
+        : d.profileWidth;
+
+      const tempDesign: Design = {
+        ...d,
+        width: frameWidthVal,
+        height: frameHeightVal,
+        preset: framePreset,
+        panelConfigs: framePanelConfigs
+      };
+      
+      const paneWidths = getPaneWidths(tempDesign);
+      const paneOffsets = getPaneOffsets(tempDesign, paneWidths, panelDisplacement, isCard);
+      const configs = tempDesign.panelConfigs || [];
+      const renderConfigs = isCard || isInsideView ? configs : [...configs].reverse();
+      
+      const frameSvgW = frameWidthVal * scale;
+      const frameSvgH = frameHeightVal * scale;
+      const frameSvgBend = frameBendVal * scale;
+      const frameSvgThickness = frameThicknessVal * scale;
+
+      const frameId = isSub ? `sub-${subIndex}` : `main-${d.id}`;
+
+      const outerPath = getArchPath(frameSvgW, frameSvgH, frameSvgBend, 0);
+      const innerPath = getArchPath(frameSvgW, frameSvgH, frameSvgBend, frameSvgThickness);
+
+      return (
+        <g 
+          className={`frame-block ${isSub ? 'sub-frame' : 'main-frame'}`}
+          onMouseDown={(e) => handleFrameMouseDown(e, isSub ? 'sub' : 'main', subIndex)}
+          style={{ cursor: currentTool === 'hand' ? 'grab' : 'default' }}
+        >
+          <defs>
+            <clipPath id={`clip-${frameId}`}>
+              <path d={innerPath} />
+            </clipPath>
+          </defs>
+
+          {/* 1. Outer Solid Profile (Frame color fill) */}
+          <path
+            d={outerPath}
+            fill={strokeColor}
+            className="transition-colors duration-300"
+          />
+
+          {/* Inner clearing shape */}
+          <path
+            d={innerPath}
+            fill="#0f172a"
+            stroke="rgba(255,255,255,0.05)"
+            strokeWidth={1}
+          />
+
+          {/* 2. Glass / Mesh panes clipped inside the arched frame */}
+          <g clipPath={`url(#clip-${frameId})`}>
+            {paneWidths.map((pw, index) => {
+              const paneX = paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale;
+              const paneW = pw * scale;
+              const borderSpacing = isCard ? 1.5 : 3;
+
+              const offset = paneOffsets[index] * scale;
+              const renderX = paneX + borderSpacing + offset;
+              const renderW = paneW - (borderSpacing * 2);
+              const renderH = frameSvgH - (borderSpacing * 2);
+
+              const conf = renderConfigs[index];
+              const isFixed = conf ? conf.type === 'fixed' : false;
+              const slideDir = conf ? conf.direction : 'left';
+
+              const panelGlass = conf?.glass || d.glass;
+              const panelColor = conf?.color;
+              const { fill: paneFill, isMesh } = getGlassPanelStyle(panelGlass, panelColor);
+
+              return (
+                <g key={index} className="transition-transform duration-200">
+                  <rect
+                    x={renderX}
+                    y={borderSpacing}
+                    width={renderW}
+                    height={renderH}
+                    fill={paneFill}
+                    stroke={strokeColor}
+                    strokeWidth={isCard ? 1.5 : 3.5}
+                    className="transition-colors duration-300"
+                  />
+
+                  {isMesh && (
+                    <rect
+                      x={renderX}
+                      y={borderSpacing}
+                      width={renderW}
+                      height={renderH}
+                      fill="url(#meshPattern)"
+                    />
+                  )}
+
+                  {!isCard && !isMesh && (
+                    <path
+                      d={`M ${renderX + 15} ${borderSpacing + renderH - 10} L ${renderX + renderW - 10} ${borderSpacing + 15}`}
+                      stroke="rgba(255, 255, 255, 0.12)"
+                      strokeWidth={1}
+                      strokeDasharray="10, 8"
+                    />
+                  )}
+
+                  {!isCard && (
+                    <g transform={`translate(${renderX + renderW / 2}, ${frameSvgH / 2 + (frameSvgBend > 0 ? frameSvgBend / 3 : 0)})`}>
+                      <circle r={10} fill="#1e293b" stroke="rgba(255,255,255,0.2)" strokeWidth={1} />
+
+                      {isFixed ? (
+                        <g transform="translate(-4.5, -5)">
+                          <Lock className="w-2.5 h-2.5 text-slate-500" />
+                        </g>
+                      ) : (
+                        <>
+                          <text y={3} textAnchor="middle" fill="#818cf8" fontSize={7} fontWeight="bold">S{isInsideView ? index + 1 : paneWidths.length - index}</text>
+                          {slideDir === 'left' ? (
+                            isInsideView ? (
+                              <path d="M -18 0 L -25 0 M -22 -3 L -25 0 L -22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
+                            ) : (
+                              <path d="M 18 0 L 25 0 M 22 -3 L 25 0 L 22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
+                            )
+                          ) : (
+                            isInsideView ? (
+                              <path d="M 18 0 L 25 0 M 22 -3 L 25 0 L 22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
+                            ) : (
+                              <path d="M -18 0 L -25 0 M -22 -3 L -25 0 L -22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
+                            )
+                          )}
+                        </>
+                      )}
+                    </g>
+                  )}
+
+                  {!isCard && (
+                    <g transform={`translate(${renderX + renderW / 2}, ${18 + (frameSvgBend > 0 ? frameSvgBend / 2 : 0)})`}>
+                      <rect x={-10} y={-8} width={20} height={13} rx={2} fill="#0f172a" stroke="rgba(255,255,255,0.2)" strokeWidth={0.5} />
+                      <text textAnchor="middle" y={2} fill="#f1f5f9" fontSize={8} fontWeight="bold">
+                        S{isInsideView ? index + 1 : paneWidths.length - index}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </g>
+
+          {!isCard && (
+            <g transform={`translate(${frameSvgW / 2}, ${frameSvgH / 2 + (frameSvgBend > 0 ? frameSvgBend / 3 : 0)})`}>
+              <rect x={-40} y={-9} width={80} height={18} rx={4} fill="rgba(15, 23, 42, 0.85)" stroke="rgba(255,255,255,0.15)" strokeWidth={0.5} />
+              <text textAnchor="middle" y={3} fill="#f1f5f9" fontSize={8} fontWeight="bold">
+                {frameWidthVal} x {frameHeightVal} mm
+              </text>
+            </g>
+          )}
+
+          {!isCard && isSub && currentTool === 'select' && (
+            <g 
+              transform={`translate(${frameSvgW - 12}, ${12 + (frameSvgBend > 0 ? frameSvgBend / 2 : 0)})`}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleDeleteSubFrame(subIndex!);
+              }}
+              style={{ cursor: 'pointer' }}
+              title="Delete this block"
+            >
+              <circle r={9} fill="#ef4444" />
+              <path d="M -4 -4 L 4 4 M 4 -4 L -4 4" stroke="#ffffff" strokeWidth={1.5} strokeLinecap="round" />
+            </g>
+          )}
+        </g>
+      );
+    };
 
     return (
-      <svg width={isCard ? '100%' : outerW} height={isCard ? '100%' : outerH} viewBox={`0 0 ${outerW} ${outerH}`} className="select-none transition-all duration-200">
+      <svg 
+        width={isCard ? '100%' : outerW} 
+        height={isCard ? '100%' : outerH} 
+        viewBox={`0 0 ${outerW} ${outerH}`} 
+        className="select-none transition-all duration-200"
+        onMouseMove={handleSvgMouseMove}
+        onMouseUp={handleSvgMouseUp}
+        onMouseLeave={handleSvgMouseUp}
+      >
         <defs>
           <pattern id="meshPattern" width="6" height="6" patternUnits="userSpaceOnUse">
             <path d="M 0 3 L 6 3 M 3 0 L 3 6" stroke="rgba(255,255,255,0.25)" strokeWidth="0.6" />
@@ -803,143 +1177,19 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
         </defs>
 
         <g transform={`translate(${offX}, ${offY})`}>
+          {/* Main Frame Group */}
+          <g transform={`translate(${((d.x || 0) - minX) * scale}, ${((d.y || 0) - minY) * scale})`}>
+            {renderSingleFrame(d.width, d.height, d.preset, d.panelConfigs, false)}
+          </g>
 
-          {/* 1. Outer Frame Profile */}
-          <rect
-            x={0}
-            y={0}
-            width={svgW}
-            height={svgH}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={isCard ? 3 : 6}
-            className="transition-colors duration-300"
-          />
-          <rect
-            x={isCard ? 2 : 4}
-            y={isCard ? 2 : 4}
-            width={svgW - (isCard ? 4 : 8)}
-            height={svgH - (isCard ? 4 : 8)}
-            fill="none"
-            stroke="rgba(255,255,255,0.05)"
-            strokeWidth={1}
-          />
+          {/* Sub frames */}
+          {addFrames.map((f, idx) => (
+            <g key={f.id} transform={`translate(${(f.x - minX) * scale}, ${(f.y - minY) * scale})`}>
+              {renderSingleFrame(f.width, f.height, f.preset, f.panelConfigs, true, idx)}
+            </g>
+          ))}
 
-          {/* 2. Glass / Mesh panes */}
-          {paneWidths.map((pw, index) => {
-            const paneX = paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale;
-            const paneW = pw * scale;
-            const borderSpacing = isCard ? 2 : 4;
-
-            // Apply displacement offsets for sliding
-            const offset = paneOffsets[index] * scale;
-            const renderX = paneX + borderSpacing + offset;
-            const renderW = paneW - (borderSpacing * 2);
-            const renderH = svgH - (borderSpacing * 2);
-
-            const conf = renderConfigs[index];
-            const isFixed = conf ? conf.type === 'fixed' : false;
-            const slideDir = conf ? conf.direction : 'left';
-
-            const panelGlass = conf?.glass || d.glass;
-            const panelColor = conf?.color;
-            const { fill: paneFill, isMesh } = getGlassPanelStyle(panelGlass, panelColor);
-
-            return (
-              <g key={index} className="transition-transform duration-200">
-                {/* Panel Rectangle */}
-                <rect
-                  x={renderX}
-                  y={borderSpacing}
-                  width={renderW}
-                  height={renderH}
-                  fill={paneFill}
-                  stroke={strokeColor}
-                  strokeWidth={isCard ? 1.5 : 3.5}
-                  className="transition-colors duration-300"
-                />
-
-                {/* Mesh Hatching Overlay */}
-                {isMesh && (
-                  <rect
-                    x={renderX}
-                    y={borderSpacing}
-                    width={renderW}
-                    height={renderH}
-                    fill="url(#meshPattern)"
-                  />
-                )}
-
-                {/* Glass Glare lines */}
-                {!isCard && !isMesh && (
-                  <path
-                    d={`M ${renderX + 15} ${borderSpacing + renderH - 10} L ${renderX + renderW - 10} ${borderSpacing + 15}`}
-                    stroke="rgba(255, 255, 255, 0.12)"
-                    strokeWidth={1}
-                    strokeDasharray="10, 8"
-                  />
-                )}
-
-                {/* Sliding Direction Arrows or Lock icons */}
-                {!isCard && (
-                  <g transform={`translate(${renderX + renderW / 2}, ${svgH / 2})`}>
-                    <circle r={10} fill="#1e293b" stroke="rgba(255,255,255,0.2)" strokeWidth={1} />
-
-                    {isFixed ? (
-                      <g transform="translate(-4.5, -5)">
-                        <Lock className="w-2.5 h-2.5 text-slate-500" />
-                      </g>
-                    ) : (
-                      <>
-                        <text y={3} textAnchor="middle" fill="#818cf8" fontSize={7} fontWeight="bold">S{isInsideView ? index + 1 : paneWidths.length - index}</text>
-                        {/* Slide arrow pointing Left or Right depending on config and view direction */}
-                        {slideDir === 'left' ? (
-                          isInsideView ? (
-                            <path d="M -18 0 L -25 0 M -22 -3 L -25 0 L -22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
-                          ) : (
-                            <path d="M 18 0 L 25 0 M 22 -3 L 25 0 L 22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
-                          )
-                        ) : (
-                          isInsideView ? (
-                            <path d="M 18 0 L 25 0 M 22 -3 L 25 0 L 22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
-                          ) : (
-                            <path d="M -18 0 L -25 0 M -22 -3 L -25 0 L -22 3" fill="none" stroke="#818cf8" strokeWidth={1.5} strokeLinecap="round" />
-                          )
-                        )}
-                      </>
-                    )}
-                  </g>
-                )}
-
-                {/* Panel Identifier tag (S1, S2, etc.) */}
-                {!isCard && (
-                  <g transform={`translate(${renderX + renderW / 2}, 18)`}>
-                    <rect x={-10} y={-8} width={20} height={13} rx={2} fill="#0f172a" stroke="rgba(255,255,255,0.2)" strokeWidth={0.5} />
-                    <text textAnchor="middle" y={2} fill="#f1f5f9" fontSize={8} fontWeight="bold">
-                      S{isInsideView ? index + 1 : paneWidths.length - index}
-                    </text>
-                  </g>
-                )}
-
-                {/* Handle and lock representation (Only visible on movable panels) */}
-                {!isCard && !isFixed && index === (isInsideView ? paneWidths.length - 1 : 0) && (
-                  <g transform={`translate(${isInsideView ? renderX + renderW - 8 : renderX + 8}, ${svgH - 80})`}>
-                    <rect x={0} y={0} width={2.5} height={25} rx={0.5} fill="#94a3b8" />
-                    <circle cx={1.25} cy={5} r={0.8} fill="#f1f5f9" />
-                    <circle cx={1.25} cy={20} r={0.8} fill="#f1f5f9" />
-
-                    <g transform={`translate(${isInsideView ? -18 : 18}, 55)`}>
-                      <rect x={-8} y={-6} width={16} height={12} fill="#334155" stroke="rgba(255,255,255,0.3)" strokeWidth={0.5} rx={1} />
-                      <text textAnchor="middle" y={3} fill="#f1f5f9" fontSize={7} fontWeight="bold">F1</text>
-                    </g>
-                    <text x={isInsideView ? -50 : 12} y={-5} fill="#94a3b8" fontSize={7.5} fontWeight="semibold">GHH = 1014</text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-
-          {/* 3. DIMENSION LINES (CAD specific - only in editor) */}
+          {/* 3. DIMENSION LINES (CAD specific - outer combined bounding box) */}
           {!isCard && (
             <>
               {/* Left Height Dimension */}
@@ -951,9 +1201,9 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
                 {/* Height Label */}
                 <g transform={`translate(-10, ${svgH / 2}) rotate(-90)`}>
-                  <rect x={-25} y={-7} width={50} height={14} fill="#090d16" rx={2} />
+                  <rect x={-30} y={-7} width={60} height={14} fill="#090d16" rx={2} />
                   <text textAnchor="middle" y={3} fill="#f8fafc" fontSize={11} fontWeight="bold" fontFamily="monospace">
-                    {sizeUnit === 'mm' ? d.height : `${(d.height / 304.8).toFixed(2)} ft`}
+                    {sizeUnit === 'mm' ? Math.round(totalH) : `${(totalH / 304.8).toFixed(2)} ft`}
                   </text>
                 </g>
               </g>
@@ -967,31 +1217,11 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
                 {/* Width Label */}
                 <g transform={`translate(${svgW / 2}, 0)`}>
-                  <rect x={-25} y={-7} width={50} height={14} fill="#090d16" rx={2} />
+                  <rect x={-30} y={-7} width={60} height={14} fill="#090d16" rx={2} />
                   <text textAnchor="middle" y={3} fill="#f8fafc" fontSize={11} fontWeight="bold" fontFamily="monospace">
-                    {sizeUnit === 'mm' ? d.width : `${(d.width / 304.8).toFixed(2)} ft`}
+                    {sizeUnit === 'mm' ? Math.round(totalW) : `${(totalW / 304.8).toFixed(2)} ft`}
                   </text>
                 </g>
-              </g>
-
-              {/* Individual Panel Width Dimensions */}
-              <g transform={`translate(0, ${svgH + 8})`}>
-                {paneWidths.map((pw, index) => {
-                  const paneX = paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale;
-                  const paneW = pw * scale;
-
-                  return (
-                    <g key={index} transform={`translate(${paneX}, 0)`}>
-                      <line x1={0} y1={0} x2={paneW} stroke="rgba(99,102,241,0.5)" strokeWidth={0.8} />
-                      <circle cx={0} cy={0} r={1.5} fill="#818cf8" />
-                      <circle cx={paneW} cy={0} r={1.5} fill="#818cf8" />
-
-                      <text x={paneW / 2} y={-5} textAnchor="middle" fill="#818cf8" fontSize={9} fontWeight="semibold" fontFamily="monospace">
-                        {sizeUnit === 'mm' ? pw : `${(pw / 304.8).toFixed(2)}'`}
-                      </text>
-                    </g>
-                  );
-                })}
               </g>
 
               {/* Floor Level Aperture Line */}
@@ -3178,8 +3408,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                                   <div
                                     style={{ width: `${cutWidthPct}%` }}
                                     className={`h-full border-r border-indigo-200 relative flex flex-col items-center justify-center text-[9px] font-bold text-indigo-900 select-none ${isMiter
-                                        ? 'bg-gradient-to-br from-indigo-50 to-indigo-150 [clip-path:polygon(4px_0%,_100%_0%,_calc(100%-4px)_100%,_0%_100%)]'
-                                        : 'bg-gradient-to-br from-slate-50 to-slate-100'
+                                      ? 'bg-gradient-to-br from-indigo-50 to-indigo-150 [clip-path:polygon(4px_0%,_100%_0%,_calc(100%-4px)_100%,_0%_100%)]'
+                                      : 'bg-gradient-to-br from-slate-50 to-slate-100'
                                       }`}
                                   >
                                     <span>{cut.length}mm</span>
@@ -3193,8 +3423,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                             <div
                               style={{ flex: 1 }}
                               className={`h-full flex items-center justify-end pr-2 text-[9px] font-bold ${bar.remaining_length >= 800
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-700'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-700'
                                 }`}
                             >
                               {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm
@@ -3314,159 +3544,38 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
           </div>
         ) : selectedReportType === 'glass_opt' ? (
           /* GLASS PANELS NESTING OPTIMIZATION REPORT */
-          <div className="space-y-8">
-            <div className="space-y-4">
+          <div className="space-y-4 no-print">
+            <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-indigo-650 uppercase tracking-wider">Glass Pane 2D Nesting & Packing Layouts</h4>
-
-              {(() => {
-                const glassResult = optimizeGlassSheets(report.glazing || [], d.qty);
-
-                return (
-                  <div className="space-y-6">
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-semibold bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Stock Glass Sheet</span>
-                        <span className="text-slate-800">{glassResult.sheet_W} × {glassResult.sheet_H} mm</span>
-                      </div>
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Sheets Needed</span>
-                        <span className="text-slate-800">{glassResult.total_sheets} Pcs</span>
-                      </div>
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Purchased Area</span>
-                        <span className="text-slate-800">{glassResult.purchased_area_sqm.toFixed(2)} Sq.M</span>
-                      </div>
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Total Waste %</span>
-                        <span className="text-slate-850 font-bold text-indigo-600">{glassResult.wastage_pct.toFixed(2)}%</span>
-                      </div>
-                    </div>
-
-                    {/* Visual rendering of sheets */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      {glassResult.sheets.map((sheet, sIdx) => {
-                        return (
-                          <div key={sIdx} className="space-y-2 p-4 border border-slate-200 bg-white rounded-2xl shadow-sm">
-                            <div className="flex justify-between items-center text-xs font-bold border-b border-slate-100 pb-1.5">
-                              <span className="text-indigo-600">Sheet #{sheet.sheet_index} ({glassResult.sheet_W} × {glassResult.sheet_H} mm)</span>
-                              <span className="text-slate-500 font-mono text-[10px]">
-                                Used: {sheet.used_area.toFixed(2)}m² ({((sheet.used_area / (glassResult.sheet_W * glassResult.sheet_H / 1000000)) * 100).toFixed(0)}%)
-                              </span>
-                            </div>
-
-                            {/* SVG Map of the sheet */}
-                            <div className="w-full relative bg-slate-50 rounded-xl overflow-hidden border border-slate-200">
-                              <svg
-                                viewBox={`0 0 ${glassResult.sheet_W} ${glassResult.sheet_H}`}
-                                className="w-full h-auto"
-                              >
-                                <rect x={0} y={0} width={glassResult.sheet_W} height={glassResult.sheet_H} fill="#f8fafc" stroke="#cbd5e1" strokeWidth={16} />
-
-                                {sheet.shelves.map((sh, idx) => (
-                                  <line
-                                    key={idx}
-                                    x1={0}
-                                    y1={sh.y + sh.height}
-                                    x2={glassResult.sheet_W}
-                                    y2={sh.y + sh.height}
-                                    stroke="#cbd5e1"
-                                    strokeWidth={8}
-                                    strokeDasharray="15,15"
-                                  />
-                                ))}
-
-                                {sheet.panes.map((pane, idx) => (
-                                  <g key={idx}>
-                                    <rect
-                                      x={pane.x + 8}
-                                      y={pane.y + 8}
-                                      width={pane.w - 16}
-                                      height={pane.h - 16}
-                                      fill="#e0e7ff"
-                                      stroke="#4f46e5"
-                                      strokeWidth={10}
-                                      rx={10}
-                                    />
-                                    <text
-                                      x={pane.x + pane.w / 2}
-                                      y={pane.y + pane.h / 2 - 25}
-                                      textAnchor="middle"
-                                      fill="#1e1b4b"
-                                      fontSize={glassResult.sheet_W > 3000 ? 55 : 45}
-                                      fontWeight="bold"
-                                    >
-                                      {pane.label}
-                                    </text>
-                                    <text
-                                      x={pane.x + pane.w / 2}
-                                      y={pane.y + pane.h / 2 + 25}
-                                      textAnchor="middle"
-                                      fill="#4338ca"
-                                      fontSize={glassResult.sheet_W > 3000 ? 45 : 38}
-                                      fontWeight="bold"
-                                      fontFamily="monospace"
-                                    >
-                                      {pane.origW} × {pane.origH} mm
-                                    </text>
-                                    {pane.rotated && (
-                                      <text
-                                        x={pane.x + pane.w / 2}
-                                        y={pane.y + pane.h / 2 + 65}
-                                        textAnchor="middle"
-                                        fill="#6366f1"
-                                        fontSize={glassResult.sheet_W > 3000 ? 32 : 26}
-                                        fontStyle="italic"
-                                      >
-                                        (Rotated 90°)
-                                      </text>
-                                    )}
-                                  </g>
-                                ))}
-                              </svg>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Glass Nesting Wastage Summary Table */}
-                    <div className="pt-2">
-                      <h4 className="text-xs font-bold text-indigo-650 uppercase tracking-wider mb-2">Glass Glazing Wastage & Recovery Summary</h4>
-                      <div className="overflow-x-auto border border-slate-200 rounded-2xl bg-white shadow-sm">
-                        <table className="w-full text-left text-xs border-collapse">
-                          <thead>
-                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
-                              <th className="p-3">Specification</th>
-                              <th className="p-3 text-right">Standard Size (mm)</th>
-                              <th className="p-3 text-right">Panes Cut</th>
-                              <th className="p-3 text-right">Total Sheets</th>
-                              <th className="p-3 text-right bg-indigo-50/50 text-indigo-850">Total Purchased (Sq.M)</th>
-                              <th className="p-3 text-right bg-emerald-50/50 text-emerald-800">Net Used (Sq.M)</th>
-                              <th className="p-3 text-right bg-purple-50/50 text-purple-800">Total Waste (Sq.M)</th>
-                              <th className="p-3 text-right bg-purple-50/50 text-purple-850">Total Waste %</th>
-                              <th className="p-3 text-right bg-amber-50/50 text-amber-850">Net Scrap % (Excl. Reusable)</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr className="border-b border-slate-100 font-semibold text-slate-800">
-                              <td className="p-3 text-indigo-600">{d.glass}</td>
-                              <td className="p-3 text-right font-mono">{glassResult.sheet_W} × {glassResult.sheet_H}</td>
-                              <td className="p-3 text-right font-mono">{glassResult.sheets.reduce((sum, s) => sum + s.panes.length, 0)} Pcs</td>
-                              <td className="p-3 text-right font-mono">{glassResult.total_sheets} Pcs</td>
-                              <td className="p-3 text-right font-mono text-indigo-600">{glassResult.purchased_area_sqm.toFixed(2)} m²</td>
-                              <td className="p-3 text-right font-mono text-emerald-650">{glassResult.used_area_sqm.toFixed(2)} m²</td>
-                              <td className="p-3 text-right font-mono text-purple-650">{glassResult.wastage_area_sqm.toFixed(2)} m²</td>
-                              <td className="p-3 text-right font-mono text-purple-600 font-bold">{glassResult.wastage_pct.toFixed(2)}%</td>
-                              <td className="p-3 text-right font-mono text-amber-600 font-bold">{glassResult.scrap_pct.toFixed(2)}%</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
+            {(() => {
+              const defaultPieces = (report.glazing || []).map((g, idx) => {
+                const dims = g.dim.toUpperCase().split('X').map((s: string) => parseInt(s.trim()));
+                const w = dims[0] || 500;
+                const h = dims[1] || 1000;
+                return {
+                  id: idx + 1,
+                  label: `${g.pos || 'Pane'}-${idx + 1}`,
+                  width: w,
+                  height: h,
+                  quantity: g.qty * d.qty,
+                  allowRotation: true
+                };
+              });
+
+              const defaultStock = {
+                width: d.glass.toUpperCase().includes('JUMBO') ? 3660 : 3210,
+                height: d.glass.toUpperCase().includes('JUMBO') ? 2440 : 2250,
+                type: d.glass.includes('BLACK') ? 'Tinted Black' : d.glass.includes('CLEAR') ? 'Clear Float' : 'Float Glass',
+                thickness: d.glass.includes('8') ? '8mm' : '6mm'
+              };
+
+              return (
+                <div className="border border-slate-800 rounded-3xl overflow-hidden bg-slate-950">
+                  <GlassCutTool defaultPieces={defaultPieces} defaultStock={defaultStock} isEmbedded={true} />
+                </div>
+              );
+            })()}
           </div>
         ) : (
           /* HARDWARE, GLASS, PROFILES, TOOLS & CONSUMABLES CHECKLIST */
@@ -3795,6 +3904,25 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
               >
                 <Plus className="w-4 h-4" /> Create Design
               </button>
+
+              {/* Full Screen Toggle Button for Designs Studio */}
+              {setIsAppFullScreen && (
+                <button
+                  onClick={() => setIsAppFullScreen(!isAppFullScreen)}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-805 text-slate-350 hover:text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95"
+                  title={isAppFullScreen ? "Exit Fullscreen" : "Fullscreen Workspace"}
+                >
+                  {isAppFullScreen ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5" /> Exit Fullscreen
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5" /> Fullscreen Studio
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -3820,8 +3948,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
               <button
                 onClick={() => setActiveSubTab('project')}
                 className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${activeSubTab === 'project'
-                    ? 'bg-slate-900 text-indigo-400 border border-slate-800'
-                    : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-slate-900 text-indigo-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200'
                   }`}
               >
                 Project Designs
@@ -3829,8 +3957,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
               <button
                 onClick={() => setActiveSubTab('catalog')}
                 className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${activeSubTab === 'catalog'
-                    ? 'bg-slate-900 text-indigo-400 border border-slate-800'
-                    : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-slate-900 text-indigo-400 border border-slate-800'
+                  : 'text-slate-400 hover:text-slate-200'
                   }`}
               >
                 Catalog Templates
@@ -3919,8 +4047,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     key={proj.id}
                     onClick={() => handleSelectProject(proj.id)}
                     className={`group flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border ${selectedProjectId === proj.id
-                        ? 'bg-indigo-600/10 border-indigo-500/40 text-indigo-400 font-bold shadow-md shadow-indigo-600/5'
-                        : 'bg-slate-950/40 border-slate-900/60 hover:bg-slate-900/60 hover:border-slate-800 text-slate-400'
+                      ? 'bg-indigo-600/10 border-indigo-500/40 text-indigo-400 font-bold shadow-md shadow-indigo-600/5'
+                      : 'bg-slate-950/40 border-slate-900/60 hover:bg-slate-900/60 hover:border-slate-800 text-slate-400'
                       }`}
                   >
                     <div className="flex items-center gap-2 truncate">
@@ -4009,16 +4137,28 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     </div>
 
                     {/* Card Footer Actions */}
-                    <div className="grid grid-cols-2 border-t border-slate-900">
+                    <div className="grid grid-cols-3 border-t border-slate-900">
                       <button
                         onClick={() => handleEditDesign(d)}
-                        className="py-3 text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1.5"
+                        className="py-3 text-[10px] font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1"
+                        title="Edit Design Layout"
                       >
-                        <Edit3 className="w-3.5 h-3.5" /> Edit Design
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                      <button
+                        onClick={() => {
+                          handleEditDesign(d);
+                          setActiveEditorTab('glass_opt');
+                        }}
+                        className="py-3 text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1"
+                        title="Optimize Glass Cutting"
+                      >
+                        <Scissors className="w-3.5 h-3.5" /> Glass Cut
                       </button>
                       <button
                         onClick={(e) => handleDeleteDesign(d.id, e)}
-                        className="py-3 text-xs font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1.5"
+                        className="py-3 text-[10px] font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1"
+                        title="Delete Design"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Delete
                       </button>
@@ -4118,6 +4258,23 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
             {/* Save & Close Actions */}
             <div className="flex items-center gap-3">
+              {setIsAppFullScreen && (
+                <button
+                  onClick={() => setIsAppFullScreen(!isAppFullScreen)}
+                  className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-808 text-slate-350 hover:text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95"
+                  title={isAppFullScreen ? "Exit Fullscreen Workspace" : "Fullscreen Workspace"}
+                >
+                  {isAppFullScreen ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5" /> Exit Fullscreen
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5" /> Fullscreen Workspace
+                    </>
+                  )}
+                </button>
+              )}
               <button
                 onClick={triggerSaveDesign}
                 className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-lg shadow-indigo-600/15 transition-all cursor-pointer"
@@ -4201,6 +4358,14 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                   <Sparkles className="w-5 h-5 text-yellow-400" />
                 </button>
                 <button
+                  onClick={() => setActiveEditorTab('glass_opt')}
+                  title="Glass Cutting Tool"
+                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'glass_opt' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                >
+                  <Scissors className="w-5 h-5 text-indigo-400" />
+                </button>
+                <button
                   onClick={() => setActiveEditorTab('reports')}
                   title="Reports & Docs"
                   className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'reports' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
@@ -4280,8 +4445,74 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                               </div>
                               <span className="text-[9px] font-semibold truncate w-full">4-Pane Slider</span>
                             </button>
+                            <button
+                              onClick={() => setIsAddingFrame(true)}
+                              className="p-2 border border-dashed border-indigo-500 bg-indigo-500/5 text-indigo-400 hover:bg-indigo-500/10 rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer active:scale-95"
+                              title="Add Custom Size Frame Block"
+                            >
+                              <div className="h-8 flex items-center justify-center bg-slate-900/50 w-full rounded border border-slate-800/80">
+                                <Plus className="w-4 h-4 text-indigo-400" />
+                              </div>
+                              <span className="text-[9px] font-bold truncate w-full">Add Block Frame</span>
+                            </button>
                           </div>
                         </div>
+
+                        {/* Inline form to configure the new frame block */}
+                        {isAddingFrame && (
+                          <div className="p-3 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2 mt-2">
+                            <div className="text-[10px] font-bold text-indigo-400 uppercase text-left">New Frame Block Settings</div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1 text-left">
+                                <label className="text-[9px] text-slate-400">Width (mm)</label>
+                                <input
+                                  type="number"
+                                  value={newFrameWidth}
+                                  onChange={(e) => setNewFrameWidth(parseInt(e.target.value) || 500)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                              <div className="space-y-1 text-left">
+                                <label className="text-[9px] text-slate-400">Height (mm)</label>
+                                <input
+                                  type="number"
+                                  value={newFrameHeight}
+                                  onChange={(e) => setNewFrameHeight(parseInt(e.target.value) || 500)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                            </div>
+                            <div className="space-y-1 text-left">
+                              <label className="text-[9px] text-slate-400">Type / Preset</label>
+                              <select
+                                value={newFramePreset}
+                                onChange={(e) => setNewFramePreset(e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                              >
+                                <option value="fixed-1">Fixed Frame (Single Pane)</option>
+                                <option value="sliding-2">2-Pane Slider</option>
+                                <option value="sliding-3">3-Pane Slider</option>
+                                <option value="sliding-4">4-Pane Slider</option>
+                                <option value="telescopic-3">3-Pane Telescopic</option>
+                                <option value="telescopic-4">4-Pane Telescopic</option>
+                              </select>
+                            </div>
+                            <div className="flex gap-2 justify-end pt-1">
+                              <button
+                                onClick={() => setIsAddingFrame(false)}
+                                className="px-2 py-1 text-[10px] bg-slate-800 hover:bg-slate-700 rounded text-slate-300 font-bold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                onClick={handleAddFrameConfirm}
+                                className="px-2 py-1 text-[10px] bg-indigo-600 hover:bg-indigo-500 rounded text-white font-bold cursor-pointer"
+                              >
+                                Add Frame
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Telescopic Sliding Designs */}
                         <div className="space-y-2">
@@ -4343,6 +4574,140 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                               <span className="text-[9px] font-semibold truncate w-full">Pocket Telescopic</span>
                             </button>
                           </div>
+                        </div>
+
+                        {/* List of Active Design Blocks & Curve Settings */}
+                        <div className="space-y-3 pt-4 border-t border-slate-900">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 text-left block">Design Blocks & Curves</span>
+                          
+                          {/* Main Frame block settings */}
+                          <div className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl space-y-2 text-left">
+                            <div className="flex justify-between items-center">
+                              <span className="text-xs font-bold text-slate-200">Main Frame Block</span>
+                              <span className="text-[9px] px-1.5 py-0.5 bg-slate-800 rounded text-slate-400">Base</span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[9px] text-slate-400">Width (mm)</label>
+                                <input
+                                  type="number"
+                                  value={editingDesign.width}
+                                  onChange={(e) => updateProperty('width', parseInt(e.target.value) || 100)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[9px] text-slate-400">Height (mm)</label>
+                                <input
+                                  type="number"
+                                  value={editingDesign.height}
+                                  onChange={(e) => updateProperty('height', parseInt(e.target.value) || 100)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[9px] text-slate-400">Thickness (mm)</label>
+                                <input
+                                  type="number"
+                                  value={editingDesign.profileWidth}
+                                  onChange={(e) => updateProperty('profileWidth', parseInt(e.target.value) || 10)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[9px] text-slate-400">Arch Bend (mm)</label>
+                                <input
+                                  type="number"
+                                  value={editingDesign.bendHeight || 0}
+                                  onChange={(e) => updateProperty('bendHeight', parseInt(e.target.value) || 0)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                  placeholder="0 for flat"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Sub-frame blocks settings */}
+                          {(editingDesign.additionalFrames || []).map((f, idx) => (
+                            <div key={f.id} className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl space-y-2 text-left">
+                              <div className="flex justify-between items-center">
+                                <span className="text-xs font-bold text-indigo-300">Block #{idx + 1} ({getPresetLabel(f.preset)})</span>
+                                <button
+                                  onClick={() => handleDeleteSubFrame(idx)}
+                                  className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <label className="text-[9px] text-slate-400">Width (mm)</label>
+                                  <input
+                                    type="number"
+                                    value={f.width}
+                                    onChange={(e) => {
+                                      const val = parseInt(e.target.value) || 100;
+                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                        i === idx ? { ...item, width: val } : item
+                                      );
+                                      updateProperty('additionalFrames', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[9px] text-slate-400">Height (mm)</label>
+                                  <input
+                                    type="number"
+                                    value={f.height}
+                                    onChange={(e) => {
+                                      const val = parseInt(e.target.value) || 100;
+                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                        i === idx ? { ...item, height: val } : item
+                                      );
+                                      updateProperty('additionalFrames', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                  />
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="space-y-1">
+                                  <label className="text-[9px] text-slate-400">Thickness (mm)</label>
+                                  <input
+                                    type="number"
+                                    value={f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth}
+                                    onChange={(e) => {
+                                      const val = parseInt(e.target.value) || 10;
+                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                        i === idx ? { ...item, frameThickness: val } : item
+                                      );
+                                      updateProperty('additionalFrames', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[9px] text-slate-400">Arch Bend (mm)</label>
+                                  <input
+                                    type="number"
+                                    value={f.bendHeight || 0}
+                                    onChange={(e) => {
+                                      const val = parseInt(e.target.value) || 0;
+                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                        i === idx ? { ...item, bendHeight: val } : item
+                                      );
+                                      updateProperty('additionalFrames', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                    placeholder="0 for flat"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     </div>
@@ -4758,6 +5123,46 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     </div>
                   )}
 
+                  {/* TAB: GLASS CUTTING OPTIMIZER SIDEBAR */}
+                  {activeEditorTab === 'glass_opt' && (
+                    <div className="space-y-4">
+                      <div>
+                        <h3 className="font-bold text-sm text-white">Glass Cutting Optimizer</h3>
+                        <p className="text-[11px] text-slate-500">Configure stock sheets and optimize cuts for this design's sashes.</p>
+                      </div>
+
+                      <div className="space-y-3.5 pt-2 border-t border-slate-900">
+                        <div className="bg-slate-900/40 p-3.5 rounded-xl border border-slate-900 space-y-2">
+                          <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">Required Panes ({editingDesign.glass})</span>
+                          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1 text-xs">
+                            {(() => {
+                              const report = getCompiledReport(editingDesign);
+                              return (report.glazing || []).map((g, idx) => (
+                                <div key={idx} className="flex justify-between items-center bg-slate-950 p-2 rounded-lg border border-slate-850">
+                                  <div>
+                                    <span className="font-bold text-slate-300 block">{g.pos || `Pane ${idx + 1}`}</span>
+                                    <span className="text-[10px] text-slate-500">{g.desc}</span>
+                                  </div>
+                                  <div className="text-right font-mono">
+                                    <span className="font-semibold text-white block">{g.dim} mm</span>
+                                    <span className="text-[10px] text-indigo-400">{g.qty * editingDesign.qty} Pcs</span>
+                                  </div>
+                                </div>
+                              ));
+                            })()}
+                          </div>
+                        </div>
+
+                        <div className="p-3 bg-indigo-600/10 border border-indigo-500/20 rounded-xl space-y-1">
+                          <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">Automatic Integration</span>
+                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                            The sashes sizes are fed automatically into the optimizer canvas on the right. You can customize pieces, stock sizes, and margins directly there.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* TAB: REPORTS & CUT SHEETS CONFIG */}
                   {activeEditorTab === 'reports' && (
                     <div className="space-y-5">
@@ -4806,18 +5211,7 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                             }`} />
                         </button>
 
-                        <button
-                          onClick={() => setSelectedReportType('glass_opt')}
-                          className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedReportType === 'glass_opt' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'
-                            }`}
-                        >
-                          <div className="space-y-0.5">
-                            <span className="text-xs font-bold block">Glass Cutting Optimization</span>
-                            <span className="text-[10px] text-slate-500 font-medium">2D Sheet packing, rotation & glass waste</span>
-                          </div>
-                          <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedReportType === 'glass_opt' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'
-                            }`} />
-                        </button>
+
 
                         <button
                           onClick={() => setSelectedReportType('hardware_list')}
@@ -4854,8 +5248,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                           <button
                             onClick={() => setIsEditingReport(!isEditingReport)}
                             className={`w-full py-2.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${isEditingReport
-                                ? 'bg-amber-600 border-amber-500 text-white shadow-lg shadow-amber-600/10'
-                                : 'bg-slate-900 border-slate-850 text-slate-300 hover:text-white'
+                              ? 'bg-amber-600 border-amber-500 text-white shadow-lg shadow-amber-600/10'
+                              : 'bg-slate-900 border-slate-850 text-slate-300 hover:text-white'
                               }`}
                           >
                             {isEditingReport ? '🔒 Lock / Apply Edits' : '✏️ Manually Edit Report'}
@@ -5135,8 +5529,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                                 updateProperties({ color: c.hex, colorName: c.name });
                               }}
                               className={`p-2 border rounded-xl flex items-center gap-2.5 transition-all text-left cursor-pointer ${(editingDesign.color || '#1e293b').toLowerCase() === c.hex.toLowerCase()
-                                  ? 'border-indigo-500 bg-indigo-500/5 text-white'
-                                  : 'border-slate-900 hover:border-slate-850 text-slate-400'
+                                ? 'border-indigo-500 bg-indigo-500/5 text-white'
+                                : 'border-slate-900 hover:border-slate-850 text-slate-400'
                                 }`}
                             >
                               <div className="w-5 h-5 rounded-lg border border-slate-750 shadow-inner" style={{ backgroundColor: c.hex }} />
@@ -5445,16 +5839,16 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
 
               {/* Canvas viewport container */}
               <div
-                className={`w-full rounded-3xl border flex flex-col justify-between overflow-hidden shadow-inner relative transition-colors duration-200 print-reset-container ${activeEditorTab === 'reports'
-                    ? 'bg-[#090d16] border-slate-900'
-                    : activeEditorTab === 'ai_render'
-                      ? 'bg-[#020617] border-slate-900'
-                      : 'bg-white border-slate-200'
+                className={`w-full rounded-3xl border flex flex-col justify-between overflow-hidden shadow-inner relative transition-colors duration-200 print-reset-container ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
+                  ? 'bg-[#090d16] border-slate-900'
+                  : activeEditorTab === 'ai_render'
+                    ? 'bg-[#020617] border-slate-900'
+                    : 'bg-white border-slate-200'
                   }`}
-                style={{ height: isFullScreen || activeEditorTab === 'reports' ? 'calc(100vh - 220px)' : '480px' }}
+                style={{ height: isFullScreen || activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' ? 'calc(100vh - 220px)' : '480px' }}
               >
                 {/* CAD Grid lines (Only drawn when not viewing reports/AI render) */}
-                {activeEditorTab !== 'reports' && activeEditorTab !== 'ai_render' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && (
                   <div
                     className="absolute inset-0 opacity-80 pointer-events-none"
                     style={{
@@ -5465,13 +5859,13 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                 )}
 
                 {/* Top toolbar tools (inside canvas) */}
-                <div className={`p-4 z-10 flex items-center justify-between backdrop-blur border-b no-print ${activeEditorTab === 'reports' || activeEditorTab === 'ai_render'
-                    ? 'bg-slate-950/60 border-slate-900/60'
-                    : 'bg-slate-50/75 border-slate-200'
+                <div className={`p-4 z-10 flex items-center justify-between backdrop-blur border-b no-print ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' || activeEditorTab === 'ai_render'
+                  ? 'bg-slate-950/60 border-slate-900/60'
+                  : 'bg-slate-50/75 border-slate-200'
                   }`}>
-                  <span className={`text-[10px] font-mono tracking-widest font-bold uppercase flex items-center gap-1.5 ${activeEditorTab === 'reports' || activeEditorTab === 'ai_render'
-                      ? 'text-indigo-400'
-                      : 'text-indigo-600'
+                  <span className={`text-[10px] font-mono tracking-widest font-bold uppercase flex items-center gap-1.5 ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' || activeEditorTab === 'ai_render'
+                    ? 'text-indigo-400'
+                    : 'text-indigo-600'
                     }`}>
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     {activeEditorTab === 'reports'
@@ -5483,24 +5877,24 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                             ? 'Profiles BOQ'
                             : selectedReportType === 'profile_opt'
                               ? 'Profile Cutting Optimization'
-                              : selectedReportType === 'glass_opt'
-                                ? 'Glass Cutting Optimization'
-                                : 'Hardware & Tools Checklist'
+                              : 'Hardware & Tools Checklist'
                       }`
-                      : activeEditorTab === 'ai_render'
-                        ? `AI Room Visualizer - ${editingDesign.name || 'Custom Design'}`
-                        : `${is3DView ? `CAD Viewport 3D (${cadViewMode.replace('3d_', '').toUpperCase()})` : 'CAD Viewport 2D'} - ${getPresetLabel(editingDesign.preset)}`
+                      : activeEditorTab === 'glass_opt'
+                        ? `Glass Waste Optimizer - Nesting & Packing Layouts`
+                        : activeEditorTab === 'ai_render'
+                          ? `AI Room Visualizer - ${editingDesign.name || 'Custom Design'}`
+                          : `${is3DView ? `CAD Viewport 3D (${cadViewMode.replace('3d_', '').toUpperCase()})` : 'CAD Viewport 2D'} - ${getPresetLabel(editingDesign.preset)}`
                     }
                   </span>
 
                   {/* Inside/Outside View Toggles */}
-                  {activeEditorTab !== 'reports' && activeEditorTab !== 'ai_render' && (
+                  {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && (
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => setIsInsideView(true)}
                         className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-md border transition-all cursor-pointer ${isInsideView
-                            ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
-                            : 'border-slate-200 hover:bg-slate-100 text-slate-650 bg-white'
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                          : 'border-slate-200 hover:bg-slate-100 text-slate-655 bg-white'
                           }`}
                       >
                         Inside view
@@ -5508,8 +5902,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                       <button
                         onClick={() => setIsInsideView(false)}
                         className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-md border transition-all cursor-pointer ${!isInsideView
-                            ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
-                            : 'border-slate-200 hover:bg-slate-100 text-slate-655 bg-white'
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                          : 'border-slate-200 hover:bg-slate-100 text-slate-655 bg-white'
                           }`}
                       >
                         Outside view
@@ -5524,9 +5918,9 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                   onMouseMove={is3DView && activeEditorTab !== 'ai_render' ? handleMouseMove : undefined}
                   onMouseUp={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
                   onMouseLeave={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
-                  className={`flex-1 overflow-auto p-6 z-10 relative print-reset-scroll ${activeEditorTab === 'reports'
-                      ? 'bg-slate-900/80 p-8'
-                      : 'flex items-center justify-center p-6'
+                  className={`flex-1 overflow-auto p-6 z-10 relative print-reset-scroll ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
+                    ? 'bg-slate-900/80 p-8'
+                    : 'flex items-center justify-center p-6'
                     } ${is3DView && activeEditorTab !== 'ai_render'
                       ? (isDragging ? 'cursor-grabbing select-none' : 'cursor-grab')
                       : ''
@@ -5534,6 +5928,36 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                 >
                   {activeEditorTab === 'reports' ? (
                     renderReportView(editingDesign)
+                  ) : activeEditorTab === 'glass_opt' ? (
+                    (() => {
+                      const report = getCompiledReport(editingDesign);
+                      const defaultPieces = (report.glazing || []).map((g, idx) => {
+                        const dims = g.dim.toUpperCase().split('X').map((s: string) => parseInt(s.trim()));
+                        const w = dims[0] || 500;
+                        const h = dims[1] || 1000;
+                        return {
+                          id: idx + 1,
+                          label: `${g.pos || 'Pane'}-${idx + 1}`,
+                          width: w,
+                          height: h,
+                          quantity: g.qty * editingDesign.qty,
+                          allowRotation: true
+                        };
+                      });
+
+                      const defaultStock = {
+                        width: editingDesign.glass.toUpperCase().includes('JUMBO') ? 3660 : 3210,
+                        height: editingDesign.glass.toUpperCase().includes('JUMBO') ? 2440 : 2250,
+                        type: editingDesign.glass.includes('BLACK') ? 'Tinted Black' : editingDesign.glass.includes('CLEAR') ? 'Clear Float' : 'Float Glass',
+                        thickness: editingDesign.glass.includes('8') ? '8mm' : '6mm'
+                      };
+
+                      return (
+                        <div className="border border-slate-800 rounded-3xl overflow-hidden bg-slate-950">
+                          <GlassCutTool defaultPieces={defaultPieces} defaultStock={defaultStock} isEmbedded={true} />
+                        </div>
+                      );
+                    })()
                   ) : activeEditorTab === 'ai_render' ? (
                     aiRenderImage ? (
                       <div className="flex flex-col items-center justify-center gap-3 w-full h-full max-w-2xl mx-auto">
@@ -5563,10 +5987,10 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                 </div>
 
                 {/* Bottom slider controls panel (Only visible when not viewing reports) */}
-                {activeEditorTab !== 'reports' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
                   <div className={`p-4 z-10 border-t backdrop-blur flex flex-col md:flex-row items-center gap-4 justify-between transition-colors duration-250 ${activeEditorTab === 'ai_render'
-                      ? 'bg-slate-950/75 border-slate-900/60 text-slate-200'
-                      : 'bg-slate-50/75 border-slate-200 text-slate-800'
+                    ? 'bg-slate-950/75 border-slate-900/60 text-slate-200'
+                    : 'bg-slate-50/75 border-slate-200 text-slate-800'
                     }`}>
                     {/* Panel Displacement Open/Close Slider */}
                     <div className="flex items-center gap-3 w-full md:w-2/3">
@@ -5609,16 +6033,47 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                 )}
 
                 {/* Bottom right controls toolbar (Only visible when not viewing reports) */}
-                {activeEditorTab !== 'reports' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
                   <div className={`absolute bottom-16 right-4 z-10 flex items-center gap-1.5 p-1.5 border rounded-xl shadow-lg no-print transition-colors ${activeEditorTab === 'ai_render'
-                      ? 'bg-slate-950/90 border-slate-900'
-                      : 'bg-white/95 border-slate-200'
+                    ? 'bg-slate-950/90 border-slate-900'
+                    : 'bg-white/95 border-slate-200'
                     }`}>
+                    {/* Tool Selection: Select / Hand */}
+                    <button
+                      onClick={() => setCurrentTool('select')}
+                      className={`p-2 rounded-lg cursor-pointer transition-all ${currentTool === 'select'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        }`}
+                      title="Select / Edit Tool"
+                    >
+                      <MousePointer className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setCurrentTool('hand')}
+                      className={`p-2 rounded-lg cursor-pointer transition-all ${currentTool === 'hand'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-655 hover:text-slate-800'
+                        }`}
+                      title="Hand / Move Tool"
+                    >
+                      <Hand className="w-4 h-4" />
+                    </button>
+                    <div className={`h-4 w-[1px] mx-1 ${activeEditorTab === 'ai_render' ? 'bg-slate-900' : 'bg-slate-200'
+                      }`} />
                     <button
                       onClick={() => setZoomLevel(prev => Math.max(50, prev - 10))}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${activeEditorTab === 'ai_render'
-                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                        : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="Zoom Out"
                     >
@@ -5627,8 +6082,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setZoomLevel(prev => Math.min(200, prev + 10))}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${activeEditorTab === 'ai_render'
-                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                        : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="Zoom In"
                     >
@@ -5638,8 +6093,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                       }`} />
                     <button
                       className={`p-2 rounded-lg cursor-pointer transition-all ${activeEditorTab === 'ai_render'
-                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                          : 'hover:bg-slate-105 text-slate-650 hover:text-slate-800'
+                        ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                        : 'hover:bg-slate-105 text-slate-655 hover:text-slate-800'
                         }`}
                       title="Undo"
                     >
@@ -5647,8 +6102,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     </button>
                     <button
                       className={`p-2 rounded-lg cursor-pointer transition-all ${activeEditorTab === 'ai_render'
-                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                          : 'hover:bg-slate-105 text-slate-650 hover:text-slate-800'
+                        ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                        : 'hover:bg-slate-105 text-slate-655 hover:text-slate-800'
                         }`}
                       title="Redo"
                     >
@@ -5659,12 +6114,12 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setCadViewMode('2d')}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${cadViewMode === '2d'
-                          ? activeEditorTab === 'ai_render'
-                            ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
-                            : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
-                          : activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="2D Ortho Mode"
                     >
@@ -5673,12 +6128,12 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setCadViewMode('3d_iso')}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${cadViewMode === '3d_iso'
-                          ? activeEditorTab === 'ai_render'
-                            ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
-                            : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
-                          : activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="3D Iso Render"
                     >
@@ -5687,12 +6142,12 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setCadViewMode('3d_section')}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${cadViewMode === '3d_section'
-                          ? activeEditorTab === 'ai_render'
-                            ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
-                            : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
-                          : activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="3D Section View"
                     >
@@ -5701,12 +6156,12 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setCadViewMode('3d_realistic')}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${cadViewMode === '3d_realistic'
-                          ? activeEditorTab === 'ai_render'
-                            ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
-                            : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
-                          : activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="3D Realistic Render"
                     >
@@ -5715,12 +6170,12 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setCadViewMode('3d_wall')}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${cadViewMode === '3d_wall'
-                          ? activeEditorTab === 'ai_render'
-                            ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
-                            : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
-                          : activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? activeEditorTab === 'ai_render'
+                          ? 'bg-indigo-600/10 border border-indigo-500/20 text-indigo-400'
+                          : 'bg-indigo-50 border border-indigo-200 text-indigo-600 font-bold'
+                        : activeEditorTab === 'ai_render'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title="3D Wall Fitting"
                     >
@@ -5730,8 +6185,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                       <button
                         onClick={() => setRotation({ x: 0, y: 0 })}
                         className={`p-2 rounded-lg transition-all cursor-pointer ${activeEditorTab === 'ai_render'
-                            ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                            : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                           }`}
                         title="Reset 3D View"
                       >
@@ -5744,8 +6199,8 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
                     <button
                       onClick={() => setIsFullScreen(!isFullScreen)}
                       className={`p-2 rounded-lg cursor-pointer transition-all ${activeEditorTab === 'ai_render'
-                          ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
-                          : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
+                        ? 'hover:bg-slate-900 text-slate-400 hover:text-slate-200'
+                        : 'hover:bg-slate-105 text-slate-600 hover:text-slate-800'
                         }`}
                       title={isFullScreen ? "Exit Fullscreen" : "Fullscreen View"}
                     >
@@ -5757,7 +6212,7 @@ export function Designs({ printMode = false }: { printMode?: boolean }) {
               </div>
 
               {/* Bottom Track cross section overlay view (Only visible when not viewing reports) */}
-              {activeEditorTab !== 'reports' && (
+              {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 no-print">
                   {renderTrackSection(editingDesign)}
 

@@ -6,9 +6,8 @@ import { TemplateConfig } from './views/TemplateConfig';
 import { WarehouseStore } from './views/WarehouseStore';
 import { QuickConverters } from './views/QuickConverters';
 import SettingsView from './views/Settings';
-import { InstallationGuide } from './views/InstallationGuide';
 import { Designs } from './views/Designs';
-import { AIDesigner } from './views/AIDesigner';
+import { GlassCutTool } from './views/GlassCutTool';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
 import { 
@@ -24,11 +23,14 @@ import {
   X,
   Sparkles,
   SlidersHorizontal,
-  Compass,
   Ruler,
-  Wand2,
   Sun,
-  Moon
+  Moon,
+  Scissors,
+  ChevronLeft,
+  ChevronRight,
+  Minimize2,
+  Maximize2
 } from 'lucide-react';
 
 interface User {
@@ -44,6 +46,18 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('theme') as 'light' | 'dark') || 'dark';
   });
+
+  // Sidebar shrink & Designs studio fullscreen states
+  const [isSidebarShrunk, setIsSidebarShrunk] = useState<boolean>(() => {
+    return localStorage.getItem('sidebar_shrunk') === 'true';
+  });
+  const [isDesignsFullScreen, setIsDesignsFullScreen] = useState<boolean>(false);
+
+  const toggleSidebarShrink = () => {
+    const next = !isSidebarShrunk;
+    setIsSidebarShrunk(next);
+    localStorage.setItem('sidebar_shrunk', String(next));
+  };
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -112,13 +126,13 @@ export default function App() {
   // Navigation Items
   const navItems = [
     { id: 'dashboard', label: 'Fitter Dashboard', icon: LayoutDashboard },
-    { id: 'ai-designer', label: 'AI Designer Studio', icon: Wand2 },
+    { id: 'ai-designer', label: 'AI Design Studio', icon: Ruler },
     { id: 'assembly', label: 'Live Assembly Steps', icon: ListOrdered },
     { id: 'configurator', label: 'Template Configurator', icon: SlidersHorizontal },
     { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
     { id: 'converters', label: 'Quick Converters Grid', icon: Grid3X3 },
-    { id: 'installation', label: 'Installation Guide', icon: Compass },
     { id: 'designs', label: 'Designs Studio', icon: Ruler },
+    { id: 'glass-cut-tool', label: 'Glass Cutting Tool', icon: Scissors },
     { id: 'settings', label: 'System Settings', icon: Settings },
   ];
 
@@ -129,26 +143,43 @@ export default function App() {
       <div className="absolute bottom-10 left-64 w-80 h-80 rounded-full bg-emerald-500/5 blur-[100px] pointer-events-none"></div>
 
       {/* SIDEBAR FOR DESKTOP */}
-      <aside className="hidden md:flex flex-col w-72 bg-slate-950 border-r border-slate-900 z-20 sticky top-0 h-screen no-print">
+      <aside className={`hidden md:flex flex-col bg-slate-950 border-r border-slate-900 z-20 sticky top-0 h-screen no-print transition-all duration-300 ${
+        isSidebarShrunk ? 'w-20' : 'w-72'
+      } ${isDesignsFullScreen ? 'md:hidden' : ''}`}>
         {/* Brand Header */}
-        <div className="h-20 flex items-center px-6 border-b border-slate-900 bg-slate-950/60 backdrop-blur-md">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400">
+        <div className="h-20 flex items-center px-4 border-b border-slate-900 bg-slate-950/60 backdrop-blur-md justify-between">
+          <div className="flex items-center gap-3 overflow-hidden">
+            <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 shrink-0">
               <Sparkles className="w-6 h-6 animate-pulse" />
             </div>
-            <div>
-              <span className={`font-bold text-lg font-display bg-clip-text text-transparent bg-gradient-to-r ${
-                theme === 'light'
-                  ? 'from-indigo-700 via-indigo-500 to-indigo-800'
-                  : 'from-white via-indigo-200 to-indigo-400'
-              }`}>
-                AntiGravity Suite
-              </span>
-              <span className="block text-[10px] text-slate-500 tracking-wider font-semibold uppercase">
-                Precision Fabricator
-              </span>
-            </div>
+            {!isSidebarShrunk && (
+              <div className="transition-opacity duration-305 opacity-100 whitespace-nowrap">
+                <span className={`font-bold text-lg font-display bg-clip-text text-transparent bg-gradient-to-r ${
+                  theme === 'light'
+                    ? 'from-indigo-700 via-indigo-500 to-indigo-800'
+                    : 'from-white via-indigo-200 to-indigo-400'
+                }`}>
+                  AntiGravity Suite
+                </span>
+                <span className="block text-[10px] text-slate-500 tracking-wider font-semibold uppercase">
+                  Precision Fabricator
+                </span>
+              </div>
+            )}
           </div>
+
+          {/* Shrink / Expand Sidebar Button */}
+          <button
+            onClick={toggleSidebarShrink}
+            className="p-1.5 rounded-lg border border-slate-800 hover:bg-slate-900 text-slate-400 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
+            title={isSidebarShrunk ? "Expand Sidebar" : "Shrink Sidebar"}
+          >
+            {isSidebarShrunk ? (
+              <ChevronRight className="w-4 h-4" />
+            ) : (
+              <ChevronLeft className="w-4 h-4" />
+            )}
+          </button>
         </div>
 
         {/* Navigation Tabs */}
@@ -160,151 +191,181 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
+                className={`w-full flex items-center px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
+                  isSidebarShrunk ? 'justify-center gap-0' : 'gap-3 translate-x-1'
+                } ${
                   isActive
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20 translate-x-1'
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                     : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
                 }`}
+                title={isSidebarShrunk ? item.label : undefined}
               >
-                <Icon className={`w-5 h-5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
-                {item.label}
+                <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                {!isSidebarShrunk && (
+                  <span className="truncate whitespace-nowrap opacity-100 transition-opacity duration-200">
+                    {item.label}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
         {/* User Info / Profile & Database Status */}
-        <div className="p-4 border-t border-slate-900 bg-slate-950/40">
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 mb-3">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+        <div className="p-4 border-t border-slate-900 bg-slate-950/40 space-y-3">
+          {/* User profile */}
+          <div className={`flex items-center p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 overflow-hidden ${
+            isSidebarShrunk ? 'justify-center gap-0' : 'gap-3'
+          }`}
+          title={isSidebarShrunk ? `${user.name} (${user.role})` : undefined}
+          >
+            <div className="p-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 shrink-0">
               <UserIcon className="w-4 h-4" />
             </div>
-            <div className="overflow-hidden">
-              <p className="text-xs font-semibold text-white truncate">{user.name}</p>
-              <p className="text-[10px] text-indigo-400 font-medium">{user.role}</p>
+            {!isSidebarShrunk && (
+              <div className="overflow-hidden whitespace-nowrap opacity-100 transition-opacity duration-250">
+                <p className="text-xs font-semibold text-white truncate">{user.name}</p>
+                <p className="text-[10px] text-indigo-400 font-medium">{user.role}</p>
+              </div>
+            )}
+          </div>
+
+          {/* DB Status */}
+          {!isSidebarShrunk && (
+            <div className="flex items-center gap-2 px-2 text-[11px] text-slate-400">
+              <Database className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              <span className="truncate">
+                Mode: {db.isLocalServerEnabled() ? 'Local SQL' : db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
+              </span>
             </div>
-          </div>
+          )}
 
-          <div className="flex items-center gap-2 mb-3 px-2 text-[11px] text-slate-400">
-            <Database className="w-3.5 h-3.5 text-indigo-500" />
-            <span className="truncate">
-              Mode: {db.isLocalServerEnabled() ? 'Local SQL (DuckDB)' : db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
-            </span>
-          </div>
-
-          {/* Theme Changer Toggle Button */}
+          {/* Theme Changer */}
           <button
             onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-            className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl border border-slate-800 hover:bg-slate-900 text-xs font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer mb-2"
+            className={`w-full flex items-center border border-slate-800 hover:bg-slate-900 text-xs font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer ${
+              isSidebarShrunk ? 'justify-center p-3 rounded-xl' : 'justify-between px-4 py-2.5 rounded-xl'
+            }`}
+            title={isSidebarShrunk ? `Theme: ${theme === 'light' ? 'Light' : 'Dark'}` : undefined}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {theme === 'light' ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-indigo-400" />}
-              <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>
+              {!isSidebarShrunk && <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>}
             </div>
-            <div className="w-8 h-4 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
-              <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-indigo-500 transition-all duration-200 ${
-                theme === 'light' ? 'right-0.5' : 'left-0.5'
-              }`} />
-            </div>
+            {!isSidebarShrunk && (
+              <div className="w-8 h-4 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
+                <div className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-indigo-500 transition-all duration-200 ${
+                  theme === 'light' ? 'right-0.5' : 'left-0.5'
+                }`} />
+              </div>
+            )}
           </button>
 
+          {/* Logout */}
           <button
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-800 hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 text-xs font-medium text-slate-400 transition-all active:scale-95 cursor-pointer"
+            className={`w-full flex items-center border border-slate-800 hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 text-xs font-medium text-slate-400 transition-all active:scale-95 cursor-pointer ${
+              isSidebarShrunk ? 'justify-center p-3 rounded-xl' : 'justify-center gap-2 px-4 py-2.5 rounded-xl'
+            }`}
+            title={isSidebarShrunk ? "Logout" : undefined}
           >
-            <LogOut className="w-4 h-4" />
-            Logout
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!isSidebarShrunk && <span>Logout</span>}
           </button>
         </div>
       </aside>
 
       {/* MOBILE HEADER & NAVIGATION */}
-      <div className="md:hidden w-full flex flex-col no-print z-30">
-        <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 sticky top-0">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <span className={`font-bold text-md font-display bg-clip-text text-transparent bg-gradient-to-r ${
-              theme === 'light'
-                ? 'from-indigo-700 via-indigo-500 to-indigo-800'
-                : 'from-white via-indigo-200 to-indigo-400'
-            }`}>
-              AntiGravity Suite
-            </span>
-          </div>
-
-          <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95 transition-all"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-        </header>
-
-        {/* Mobile Menu Dropdown */}
-        {mobileMenuOpen && (
-          <div className="fixed inset-0 top-16 bg-slate-950/90 backdrop-blur-lg z-20 flex flex-col p-4 space-y-3">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'text-slate-400 hover:bg-slate-900'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" />
-                  {item.label}
-                </button>
-              );
-            })}
-
-            <div className="pt-4 border-t border-slate-900 mt-auto pb-8">
-              <div className="flex items-center gap-3 p-3 bg-slate-900/60 border border-slate-800 rounded-xl mb-4">
-                <UserIcon className="w-5 h-5 text-indigo-400" />
-                <div>
-                  <p className="text-sm font-medium text-white">{user.name}</p>
-                  <p className="text-xs text-indigo-400">{user.role}</p>
-                </div>
+      {!isDesignsFullScreen && (
+        <div className="md:hidden w-full flex flex-col no-print z-30">
+          <header className="h-16 flex items-center justify-between px-4 bg-slate-950 border-b border-slate-900 sticky top-0">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-indigo-600/20 text-indigo-400">
+                <Sparkles className="w-5 h-5" />
               </div>
-              {/* Mobile Theme Switcher Toggle */}
-              <button
-                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 hover:bg-slate-900 text-sm font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer mb-3"
-              >
-                <div className="flex items-center gap-2.5">
-                  {theme === 'light' ? <Sun className="w-5 h-5 text-amber-500" /> : <Moon className="w-5 h-5 text-indigo-400" />}
-                  <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>
-                </div>
-                <div className="w-9 h-5 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
-                  <div className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-indigo-500 transition-all duration-200 ${
-                    theme === 'light' ? 'right-0.5' : 'left-0.5'
-                  }`} />
-                </div>
-              </button>
-
-              <button
-                onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/10 text-red-400 text-sm font-medium transition-all"
-              >
-                <LogOut className="w-5 h-5" />
-                Logout
-              </button>
+              <span className={`font-bold text-md font-display bg-clip-text text-transparent bg-gradient-to-r ${
+                theme === 'light'
+                  ? 'from-indigo-700 via-indigo-50 to-indigo-800'
+                  : 'from-white via-indigo-200 to-indigo-400'
+              }`}>
+                AntiGravity Suite
+              </span>
             </div>
-          </div>
-        )}
-      </div>
+
+            <button
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95 transition-all"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </header>
+
+          {/* Mobile Menu Dropdown */}
+          {mobileMenuOpen && (
+            <div className="fixed inset-0 top-16 bg-slate-950/90 backdrop-blur-lg z-20 flex flex-col p-4 space-y-3">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl text-sm font-medium transition-all ${
+                      isActive
+                        ? 'bg-indigo-600 text-white shadow-md'
+                        : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    {item.label}
+                  </button>
+                );
+              })}
+
+              <div className="pt-4 border-t border-slate-900 mt-auto pb-8">
+                <div className="flex items-center gap-3 p-3 bg-slate-900/60 border border-slate-800 rounded-xl mb-4">
+                  <UserIcon className="w-5 h-5 text-indigo-400" />
+                  <div>
+                    <p className="text-sm font-medium text-white">{user.name}</p>
+                    <p className="text-xs text-indigo-400">{user.role}</p>
+                  </div>
+                </div>
+                {/* Mobile Theme Switcher Toggle */}
+                <button
+                  onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 hover:bg-slate-900 text-sm font-medium text-slate-400 hover:text-slate-200 transition-all active:scale-95 cursor-pointer mb-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    {theme === 'light' ? <Sun className="w-5 h-5 text-amber-500" /> : <Moon className="w-5 h-5 text-indigo-400" />}
+                    <span>Theme: {theme === 'light' ? 'Light' : 'Dark'}</span>
+                  </div>
+                  <div className="w-9 h-5 rounded-full bg-slate-800 border border-slate-700 relative transition-colors duration-200">
+                    <div className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-indigo-500 transition-all duration-200 ${
+                      theme === 'light' ? 'right-0.5' : 'left-0.5'
+                    }`} />
+                  </div>
+                </button>
+
+                <button
+                  onClick={handleLogout}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-red-500/20 bg-red-500/5 hover:bg-red-500/10 text-red-400 text-sm font-medium transition-all"
+                >
+                  <LogOut className="w-5 h-5" />
+                  Logout
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* SINGLE RESPONSIVE CONTENT CONTAINER */}
-      <main className="flex-1 p-4 md:p-8 overflow-y-auto max-h-screen w-full">
+      <main className={`flex-1 overflow-y-auto max-h-screen w-full transition-all duration-300 ${
+        isDesignsFullScreen ? 'p-0 md:p-0' : 'p-4 md:p-8'
+      }`}>
         {renderView()}
       </main>
     </div>
@@ -329,7 +390,7 @@ export default function App() {
       case 'dashboard':
         return <Dashboard {...props} />;
       case 'ai-designer':
-        return <AIDesigner />;
+        return <Designs isAppFullScreen={isDesignsFullScreen} setIsAppFullScreen={setIsDesignsFullScreen} />;
       case 'assembly':
         return <AssemblySteps {...props} />;
       case 'configurator':
@@ -338,10 +399,10 @@ export default function App() {
         return <WarehouseStore />;
       case 'converters':
         return <QuickConverters />;
-      case 'installation':
-        return <InstallationGuide />;
       case 'designs':
-        return <Designs />;
+        return <Designs isAppFullScreen={isDesignsFullScreen} setIsAppFullScreen={setIsDesignsFullScreen} />;
+      case 'glass-cut-tool':
+        return <GlassCutTool />;
       case 'settings':
         return <SettingsView />;
       default:
