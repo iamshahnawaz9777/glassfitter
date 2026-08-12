@@ -152,3 +152,77 @@ export function runAntiGravityEngine(
     };
   }
 }
+
+/**
+ * Evaluates custom fabricator system formulas dynamically
+ */
+export function runFabricatorSystemEngine(
+  rawW: number,
+  rawH: number,
+  applyTolerance: boolean,
+  system: {
+    shutterWidthFormula: string;
+    shutterHeightFormula: string;
+    glassWidthFormula?: string;
+    glassHeightFormula?: string;
+    glassDeductionConstant: number;
+    meshWidthFormula?: string;
+    meshHeightFormula?: string;
+    hardwareList?: Array<{ itemName: string; quantityPerUnit: number; unit: string; pricePerUnit?: number; notes?: string }>;
+  }
+) {
+  try {
+    const W = applyTolerance ? rawW - 10 : rawW;
+    const H = applyTolerance ? rawH - 10 : rawH;
+
+    const evalExpr = (expr: string, context: Record<string, number>): number => {
+      let clean = expr;
+      Object.entries(context).forEach(([key, val]) => {
+        clean = clean.replace(new RegExp(`\\b${key}\\b`, 'gi'), val.toString());
+      });
+      clean = clean.replace(/W/gi, W.toString()).replace(/H/gi, H.toString());
+      const mathRegex = /^[0-9+\-*/().\s]+$/;
+      if (!mathRegex.test(clean)) return 0;
+      const res = Function(`"use strict"; return (${clean})`)();
+      return isNaN(res) || res < 0 ? 0 : Number(res.toFixed(1));
+    };
+
+    const shutterW = evalExpr(system.shutterWidthFormula, { W, H });
+    const shutterH = evalExpr(system.shutterHeightFormula, { W, H });
+
+    let glassW = system.glassWidthFormula
+      ? evalExpr(system.glassWidthFormula, { W, H, ShutterW: shutterW, ShutterH: shutterH })
+      : shutterW - system.glassDeductionConstant;
+
+    let glassH = system.glassHeightFormula
+      ? evalExpr(system.glassHeightFormula, { W, H, ShutterW: shutterW, ShutterH: shutterH })
+      : shutterH - system.glassDeductionConstant;
+
+    let meshW = system.meshWidthFormula
+      ? evalExpr(system.meshWidthFormula, { W, H, ShutterW: shutterW, ShutterH: shutterH })
+      : 0;
+
+    let meshH = system.meshHeightFormula
+      ? evalExpr(system.meshHeightFormula, { W, H, ShutterW: shutterW, ShutterH: shutterH })
+      : 0;
+
+    return {
+      success: true,
+      outerW: W,
+      outerH: H,
+      shutterWidth: shutterW,
+      shutterHeight: shutterH,
+      glassWidth: glassW > 0 ? glassW : 0,
+      glassHeight: glassH > 0 ? glassH : 0,
+      meshWidth: meshW > 0 ? meshW : undefined,
+      meshHeight: meshH > 0 ? meshH : undefined,
+      hardwareList: system.hardwareList || []
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: `Fabricator formula error: ${err?.message || 'Invalid formula'}`
+    };
+  }
+}
+

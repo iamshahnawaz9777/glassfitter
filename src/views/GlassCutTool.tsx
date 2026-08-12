@@ -1,7 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { 
   Scissors, Plus, Trash2, ZoomIn, ZoomOut, RotateCcw, Move, 
-  Download, Layers, Settings, FileText, CheckCircle2, RotateCw, AlertTriangle, Maximize2, Minimize2
+  Download, Layers, Settings, FileText, RotateCw, Maximize2, Minimize2
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 
@@ -201,7 +201,7 @@ const optimizeGlassCuts = (
   const offcuts: Offcut[] = [];
   const unusableScrap: Scrap[] = [];
 
-  freeRectangles.forEach((r, idx) => {
+  freeRectangles.forEach((r) => {
     if (r.width >= 500 && r.height >= 500) {
       offcuts.push({
         id: `OFFCUT-${offcuts.length + 1}`,
@@ -297,9 +297,8 @@ export const GlassCutTool: React.FC<GlassCutToolProps> = ({ defaultPieces, defau
     setUnit(newUnit);
   };
 
-  // Canvas Mouse Pan Controls
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (toolMode === 'hand' || e.button === 1 || e.spaceKey) {
+    if (toolMode === 'hand' || e.button === 1) {
       setIsPanning(true);
       setStartPan({ x: e.clientX - pan.x, y: e.clientY - pan.y });
       e.preventDefault();
@@ -384,12 +383,8 @@ export const GlassCutTool: React.FC<GlassCutToolProps> = ({ defaultPieces, defau
     };
   }, []);
 
-  // Crosshair coordinate tracking
   const handleCanvasMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
 
     const innerGroup = svgRef.current.querySelector('#interactive-group') as SVGGraphicsElement;
     if (innerGroup) {

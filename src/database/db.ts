@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import type { ProfileSystemSeries } from '../types/profile';
+import type { ProfileSystemSeries, FabricatorSystem } from '../types/profile';
 import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 
 // Types
@@ -929,6 +929,52 @@ export const db = {
     }
   },
 
+  getFabricatorSystems: async (): Promise<FabricatorSystem[]> => {
+    const data = await tryLocal<FabricatorSystem[]>('/fabricator-systems');
+    if (data && data.length > 0) return data;
+    const saved = localStorage.getItem('wt_fabricator_systems');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch { /* ignore */ }
+    }
+    localStorage.setItem('wt_fabricator_systems', JSON.stringify(DEFAULT_FABRICATOR_SYSTEMS));
+    return DEFAULT_FABRICATOR_SYSTEMS;
+  },
+
+  saveFabricatorSystem: async (system: FabricatorSystem): Promise<FabricatorSystem> => {
+    await tryLocal<FabricatorSystem>('/fabricator-systems', {
+      method: 'POST',
+      body: JSON.stringify(system)
+    });
+    
+    const saved = localStorage.getItem('wt_fabricator_systems');
+    let list: FabricatorSystem[] = saved ? JSON.parse(saved) : [...DEFAULT_FABRICATOR_SYSTEMS];
+    const idx = list.findIndex(s => s.id === system.id);
+    if (idx > -1) {
+      list[idx] = system;
+    } else {
+      list.push(system);
+    }
+    localStorage.setItem('wt_fabricator_systems', JSON.stringify(list));
+    return system;
+  },
+
+  deleteFabricatorSystem: async (id: string): Promise<boolean> => {
+    await tryLocal(`/fabricator-systems/${id}`, { method: 'DELETE' });
+    const saved = localStorage.getItem('wt_fabricator_systems');
+    if (saved) {
+      try {
+        let list: FabricatorSystem[] = JSON.parse(saved);
+        list = list.filter(s => s.id !== id);
+        localStorage.setItem('wt_fabricator_systems', JSON.stringify(list));
+        return true;
+      } catch { /* ignore */ }
+    }
+    return false;
+  },
+
   logCalculationFeedback: async (data: {
     profileId: string;
     inputWidth: number;
@@ -943,8 +989,169 @@ export const db = {
   }
 };
 
+// Export default fabricator systems constant
+export const DEFAULT_FABRICATOR_SYSTEMS: FabricatorSystem[] = [
+  {
+    id: 'sys-bhopal-3t',
+    name: 'Bhopal Heavy 3-Track Sliding Window System',
+    description: 'Local Bhopal 65mm face heavy sliding system with 2 glass shutters + 1 stainless steel mesh shutter.',
+    tracks: 3,
+    systemType: 'Mesh Combo',
+    seriesBrand: 'Glassology Bhopal (65mm)',
+    defaultWidthMm: 1800,
+    defaultHeightMm: 1200,
+    minWidthMm: 900,
+    maxWidthMm: 3600,
+    minHeightMm: 600,
+    maxHeightMm: 2400,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W - 14) / 3',
+    shutterHeightFormula: 'H - 75',
+    glassWidthFormula: 'ShutterW - 106',
+    glassHeightFormula: 'ShutterH - 106',
+    meshWidthFormula: 'ShutterW - 14',
+    meshHeightFormula: 'ShutterH - 14',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 106,
+    frameDeductionWidthMm: 14,
+    frameDeductionHeightMm: 75,
+    hardwareList: [
+      { hardwareId: 'hw-1', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 45, notes: '2 per shutter' },
+      { hardwareId: 'hw-touch-lock', itemName: 'Touch Lock / Concealed Latch', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 120, notes: 'For sashes' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Wool Pile Weather Strip (6.5mm)', quantityPerUnit: 18, unit: 'meters', pricePerUnit: 15, notes: 'Acoustic & dust sealing' },
+      { hardwareId: 'hw-gasket', itemName: 'EPDM Glass Rubber Gasket', quantityPerUnit: 14, unit: 'meters', pricePerUnit: 20, notes: 'Around 5mm/8mm glass' },
+      { hardwareId: 'hw-5', itemName: 'Heavy Corner L-Cleats', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 18, notes: 'Frame & Sash joinery' },
+      { hardwareId: 'hw-screws', itemName: 'Self-Tapping Zinc Screws (38mm)', quantityPerUnit: 48, unit: 'pcs', pricePerUnit: 2, notes: 'Assembly fasteners' }
+    ],
+    profileList: [
+      { profileCode: 'BH-3T-01', profileName: '3-Track Outer Frame (65mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'BH-3T-02', profileName: 'Heavy Sash Rail (Shutter)', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'BH-3T-03', profileName: 'Interlock Profile', category: 'Interlock', piecesPerWindow: 4 },
+      { profileCode: 'BH-3T-04', profileName: 'Mesh Sash Profile', category: 'Shutter', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Deduct 10mm site clearance cushion before cutting outer frame. Ensure interlock wool pile is fitted before sash installation.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-nakoda-27mm-2t',
+    name: 'Nakoda 27mm Series 2-Track Sliding System',
+    description: 'Standard 27mm slim sliding window system with 2 glass shutters for standard residential apertures.',
+    tracks: 2,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Nakoda 27mm',
+    defaultWidthMm: 1500,
+    defaultHeightMm: 1200,
+    minWidthMm: 800,
+    maxWidthMm: 2400,
+    minHeightMm: 600,
+    maxHeightMm: 1800,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W - 10) / 2',
+    shutterHeightFormula: 'H - 60',
+    glassWidthFormula: 'ShutterW - 90',
+    glassHeightFormula: 'ShutterH - 90',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 90,
+    frameDeductionWidthMm: 10,
+    frameDeductionHeightMm: 60,
+    hardwareList: [
+      { hardwareId: 'hw-1', itemName: 'Standard Steel Bearing Roller', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 35, notes: '2 per shutter' },
+      { hardwareId: 'hw-flush-handle', itemName: 'Flush D-Handle Lock', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 95, notes: 'Keyed or non-keyed' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Standard Grey Wool Pile', quantityPerUnit: 12, unit: 'meters', pricePerUnit: 12, notes: 'Perimeter seal' },
+      { hardwareId: 'hw-gasket', itemName: 'Rubber Weather Strip', quantityPerUnit: 10, unit: 'meters', pricePerUnit: 18, notes: 'Glazing seal' },
+      { hardwareId: 'hw-5', itemName: 'L-Key Corner Joints', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 14, notes: 'Outer & Sash corners' }
+    ],
+    profileList: [
+      { profileCode: 'NK-27-01', profileName: '2 Track Outer Frame (50mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'NK-27-02', profileName: '27mm Shutter Profile', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'NK-27-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Fasten corner joint with L-Key hex wrench. Use anti-lift block on top rail to prevent sash detachment.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-premium-3t-door',
+    name: 'Premium 3-Track Heavy Sliding Door System',
+    description: 'Heavy duty architectural sliding door system for balconies, patios, and shopfronts.',
+    tracks: 3,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Architectural Heavy (90mm Depth)',
+    defaultWidthMm: 2700,
+    defaultHeightMm: 2100,
+    minWidthMm: 1500,
+    maxWidthMm: 4800,
+    minHeightMm: 1800,
+    maxHeightMm: 3000,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 30) / 3',
+    shutterHeightFormula: 'H - 85',
+    glassWidthFormula: 'ShutterW - 120',
+    glassHeightFormula: 'ShutterH - 120',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 120,
+    frameDeductionWidthMm: -30,
+    frameDeductionHeightMm: 85,
+    hardwareList: [
+      { hardwareId: 'hw-2', itemName: 'Heavy-Duty Double Tandem Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 180, notes: 'Supports 120kg per sash' },
+      { hardwareId: 'hw-multipoint', itemName: 'Multi-Point Gear Mortise Lock Handle', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 450, notes: 'High security locking' },
+      { hardwareId: 'hw-heavy-pile', itemName: 'Dense High-Fins Wool Seal', quantityPerUnit: 24, unit: 'meters', pricePerUnit: 22, notes: 'Wind & rain barrier' },
+      { hardwareId: 'hw-epdm', itemName: 'EPDM Heavy Gasket', quantityPerUnit: 20, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 10-12mm toughened' },
+      { hardwareId: 'hw-cleats', itemName: 'Heavy Cast Aluminum Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 35, notes: 'Heavy structural joints' }
+    ],
+    profileList: [
+      { profileCode: 'HD-90-01', profileName: 'Heavy 3-Track Sub-Frame', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'HD-90-02', profileName: 'Door Sash Rail (Wide Stile)', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'HD-90-03', profileName: 'Reinforced Interlock', category: 'Interlock', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Use 10mm or 12mm Toughened Glass. Level threshold track with spirit level before anchoring into floor slab.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-fixed-glazing-slim',
+    name: 'Slimline Fixed Glazing System (Facade / Partition)',
+    description: 'Minimalist 1-Track fixed window and interior glass partition frame for modern aesthetic.',
+    tracks: 1,
+    systemType: 'Fixed Glazing',
+    seriesBrand: 'Slimline Fixed',
+    defaultWidthMm: 1200,
+    defaultHeightMm: 1500,
+    minWidthMm: 400,
+    maxWidthMm: 2400,
+    minHeightMm: 400,
+    maxHeightMm: 3000,
+    applyToleranceDefault: true,
+    shutterWidthFormula: 'W - 20',
+    shutterHeightFormula: 'H - 20',
+    glassWidthFormula: 'W - 45',
+    glassHeightFormula: 'H - 45',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 45,
+    frameDeductionWidthMm: 20,
+    frameDeductionHeightMm: 20,
+    hardwareList: [
+      { hardwareId: 'hw-silicone', itemName: 'Structural Neutral Weather Silicone Tube', quantityPerUnit: 2, unit: 'tubes', pricePerUnit: 260, notes: 'Perimeter glass bonding' },
+      { hardwareId: 'hw-setting-block', itemName: 'Neoprene Setting Blocks', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 8, notes: 'Bottom glass support' },
+      { hardwareId: 'hw-fastener', itemName: 'Frame Expansion Anchor Screws', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 15, notes: 'Wall mounting' }
+    ],
+    profileList: [
+      { profileCode: 'FX-20-01', profileName: 'Fixed Channel Outer Frame', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'FX-20-02', profileName: 'Snap-in Bead Profile', category: 'Clip', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Insert setting blocks at 100mm from glass corners. Apply continuous silicone bead before clipping snap bead.',
+    isDefaultPreset: true
+  }
+];
+
 // Export standalone functions for requirements
 export const getProfileSeries = db.getProfileSeries;
 export const saveProfileSeries = db.saveProfileSeries;
+export const getFabricatorSystems = db.getFabricatorSystems;
+export const saveFabricatorSystem = db.saveFabricatorSystem;
+export const deleteFabricatorSystem = db.deleteFabricatorSystem;
 export const logCalculationFeedback = db.logCalculationFeedback;
+
 

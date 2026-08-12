@@ -8,6 +8,7 @@ import { QuickConverters } from './views/QuickConverters';
 import SettingsView from './views/Settings';
 import { Designs } from './views/Designs';
 import { GlassCutTool } from './views/GlassCutTool';
+import { SystemsView } from './views/Systems';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
 import { 
@@ -29,8 +30,7 @@ import {
   Scissors,
   ChevronLeft,
   ChevronRight,
-  Minimize2,
-  Maximize2
+  Layers
 } from 'lucide-react';
 
 interface User {
@@ -131,6 +131,7 @@ export default function App() {
     { id: 'configurator', label: 'Template Configurator', icon: SlidersHorizontal },
     { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
     { id: 'converters', label: 'Quick Converters Grid', icon: Grid3X3 },
+    { id: 'our-systems', label: 'Our Systems', icon: Layers },
     { id: 'designs', label: 'Designs Studio', icon: Ruler },
     { id: 'glass-cut-tool', label: 'Glass Cutting Tool', icon: Scissors },
     { id: 'settings', label: 'System Settings', icon: Settings },
@@ -399,6 +400,16 @@ export default function App() {
         return <WarehouseStore />;
       case 'converters':
         return <QuickConverters />;
+      case 'our-systems':
+        return (
+          <SystemsView
+            onSelectSystemForDesign={(sys) => {
+              // Store active system choice in localStorage for Designs Studio
+              localStorage.setItem('selected_fabricator_system_id', sys.id);
+              setActiveTab('designs');
+            }}
+          />
+        );
       case 'designs':
         return <Designs isAppFullScreen={isDesignsFullScreen} setIsAppFullScreen={setIsDesignsFullScreen} />;
       case 'glass-cut-tool':

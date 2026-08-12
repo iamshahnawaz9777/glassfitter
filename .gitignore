@@ -23,7 +23,17 @@ dist-ssr
 *.sln
 *.sw?
 
+# Environment variables & API keys
+.env
+.env.*
+*.env
+*.key
+*.pem
+secrets.*
+
 # Database & Runtime configs
 database.db
 config.json
+mcp_config.json
+
 

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import html2canvas from 'html2canvas';
-import type { ProfileSystemSeries } from '../types/profile';
+import type { ProfileSystemSeries, FabricatorSystem } from '../types/profile';
 import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 import { db } from '../database/db';
 import { askGlassAI } from '../utils/aiService';
+import { runFabricatorSystemEngine } from '../utils/calculationEngine';
 import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
 import { GlassCutTool } from './GlassCutTool';
 import {
@@ -41,16 +42,31 @@ import {
   ExternalLink,
   Scissors,
   Hand,
-  MousePointer
+  MousePointer,
+  Type,
+  ArrowUpRight,
+  Trash,
+  DoorOpen
 } from 'lucide-react';
+
+interface Hole {
+  id: string;
+  x: number;
+  y: number;
+  diameter: number;
+  purpose: 'drainage' | 'assembly' | 'anchor' | 'custom';
+}
 
 interface PanelConfig {
   id: number; // 1-indexed panel number
   track: number; // 1 to 4
-  type: 'fixed' | 'sliding';
+  type: 'fixed' | 'sliding' | 'openable';
   direction: 'left' | 'right';
   glass?: string; // Per-panel glass, mesh, or custom specification
   color?: string; // Per-panel tint / color
+  handleType?: 'none' | 'd-handle' | 'recessed' | 'lever' | 'pull-lock';
+  handleSide?: 'left' | 'right';
+  handleHeight?: number;
 }
 
 interface CustomReport {
@@ -95,6 +111,17 @@ interface Design {
   x?: number;
   y?: number;
   bendHeight?: number;
+  thicknessLeft?: number;
+  thicknessRight?: number;
+  thicknessTop?: number;
+  thicknessBottom?: number;
+  bendLeft?: number;
+  bendRight?: number;
+  bendTop?: number;
+  bendBottom?: number;
+  rotationAngle?: number;
+  blockText?: string;
+  holes?: Hole[];
   additionalFrames?: {
     id: string;
     width: number;
@@ -106,7 +133,63 @@ interface Design {
     panelConfigs?: PanelConfig[];
     bendHeight?: number;
     frameThickness?: number;
+    thicknessLeft?: number;
+    thicknessRight?: number;
+    thicknessTop?: number;
+    thicknessBottom?: number;
+    bendLeft?: number;
+    bendRight?: number;
+    bendTop?: number;
+    bendBottom?: number;
+    rotationAngle?: number;
+    blockText?: string;
+    holes?: Hole[];
   }[];
+  annotations?: {
+    texts: AnnotationText[];
+    lines: AnnotationLine[];
+  };
+  // Door Type configuration
+  doorCategory?: 'sliding_door' | 'opening_glass_door' | 'manual_entry';
+  doorOpeningDirection?: 'left' | 'right' | 'both' | 'inward' | 'outward';
+  doorSwingType?: 'single_swing' | 'double_swing' | 'bi_fold' | 'pivot' | 'french';
+  doorProfileColor?: string;       // hex
+  doorProfileColorName?: string;   // display name
+  doorGlassSpec?: string;          // e.g. "10MM CLEAR TOUGHENED"
+  doorGlassColor?: string;         // e.g. "Clear", "Bronze Tint", "Dark Grey"
+  doorHandleType?: 'none' | 'd-handle' | 'lever' | 'pull-bar' | 'flush-pull' | 'knob' | 'panic-bar' | 'manual';
+  doorHandleTypeCustom?: string;    // free text when manual
+  doorHandleSide?: 'left' | 'right';
+  doorHandleHeight?: number;        // mm from floor
+  doorLockType?: 'none' | 'mortise' | 'rim' | 'deadbolt' | 'magnetic' | 'smart-lock' | 'manual';
+  doorLockTypeCustom?: string;      // free text when manual
+  doorSillType?: 'none' | 'standard' | 'low-threshold' | 'rebated' | 'weatherstripped';
+  doorFrameMaterial?: string;       // e.g. "Aluminium 6063 T5"
+  doorClearHeight?: number;         // clear opening height mm
+  doorClearWidth?: number;          // clear opening width mm
+  doorWeatherSeal?: boolean;
+  doorFlyScreen?: boolean;
+  doorManualNotes?: string;         // free-form extra details
+}
+
+interface AnnotationText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  color: string;
+}
+
+interface AnnotationLine {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number;
+  color: string;
+  arrowType: 'none' | 'single' | 'double';
 }
 
 // Seed default designs
@@ -185,6 +268,33 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [aiRecommendation, setAiRecommendation] = useState<string>('');
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [glassTabMode, setGlassTabMode] = useState<'global' | 'panel'>('global');
+
+  // Fabricator Systems State
+  const [fabricatorSystems, setFabricatorSystems] = useState<FabricatorSystem[]>([]);
+  const [selectedFabricatorSystem, setSelectedFabricatorSystem] = useState<FabricatorSystem | null>(null);
+
+  useEffect(() => {
+    async function loadFabSystems() {
+      try {
+        const sysList = await db.getFabricatorSystems();
+        setFabricatorSystems(sysList);
+        const storedSysId = localStorage.getItem('selected_fabricator_system_id');
+        if (storedSysId) {
+          const matched = sysList.find(s => s.id === storedSysId);
+          if (matched) {
+            setSelectedFabricatorSystem(matched);
+            return;
+          }
+        }
+        if (sysList.length > 0) {
+          setSelectedFabricatorSystem(sysList[0]);
+        }
+      } catch (err) {
+        console.error("Failed to load fabricator systems in Designs:", err);
+      }
+    }
+    loadFabSystems();
+  }, []);
 
   useEffect(() => {
     async function loadProfiles() {
@@ -316,7 +426,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('presets');
+  const [activeEditorTab, setActiveEditorTab] = useState<'door_type' | 'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('door_type');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
@@ -333,14 +443,46 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number; rotX: number; rotY: number }>({ x: 0, y: 0, rotX: 0, rotY: 0 });
 
+  // Door Type custom category & glass spec state
+  const [customDoorCategories, setCustomDoorCategories] = useState<{ key: string; label: string; sub: string; icon: string }[]>([]);
+  const [editingCategoryKey, setEditingCategoryKey] = useState<string | null>(null);
+  const [editingCategoryDraft, setEditingCategoryDraft] = useState<{ label: string; sub: string; icon: string }>({ label: '', sub: '', icon: '🚪' });
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [customGlassSpecs, setCustomGlassSpecs] = useState<string[]>([]);
+  const [editingGlassSpec, setEditingGlassSpec] = useState<string | null>(null);
+  const [editingGlassSpecDraft, setEditingGlassSpecDraft] = useState('');
+  const [isAddingGlassSpec, setIsAddingGlassSpec] = useState(false);
+  const [newGlassSpecDraft, setNewGlassSpecDraft] = useState('');
+
   // Multi-frame design states
   const [isAddingFrame, setIsAddingFrame] = useState<boolean>(false);
   const [newFrameWidth, setNewFrameWidth] = useState<number>(600);
   const [newFrameHeight, setNewFrameHeight] = useState<number>(1000);
   const [newFramePreset, setNewFramePreset] = useState<string>('fixed-1');
-  const [currentTool, setCurrentTool] = useState<'select' | 'hand'>('select');
+  const [currentTool, setCurrentTool] = useState<'select' | 'hand' | 'text' | 'line' | 'arrow' | 'double-arrow'>('select');
   const [activeDragFrame, setActiveDragFrame] = useState<{ type: 'main' | 'sub'; index?: number } | null>(null);
   const [frameDragStart, setFrameDragStart] = useState<{ x: number; y: number; frameX: number; frameY: number } | null>(null);
+
+  // Annotation tool states
+  const [annotationColor, setAnnotationColor] = useState<string>('#4f46e5');
+  const [annotationThickness, setAnnotationThickness] = useState<number>(2);
+  const [annotationFontSize, setAnnotationFontSize] = useState<number>(14);
+  const [drawingLineStart, setDrawingLineStart] = useState<{ x: number; y: number } | null>(null);
+  const [drawingLineEnd, setDrawingLineEnd] = useState<{ x: number; y: number } | null>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const svgRef = React.useRef<SVGSVGElement | null>(null);
+  const [draggingAnnotationId, setDraggingAnnotationId] = useState<string | null>(null);
+  const [dragAnnotationStart, setDragAnnotationStart] = useState<{
+    x: number;
+    y: number;
+    originalTextX?: number;
+    originalTextY?: number;
+    originalLineX1?: number;
+    originalLineY1?: number;
+    originalLineX2?: number;
+    originalLineY2?: number;
+  } | null>(null);
 
   const handleFrameMouseDown = (e: React.MouseEvent, type: 'main' | 'sub', index?: number) => {
     if (currentTool !== 'hand') return; // Only drag when hand tool is active
@@ -370,52 +512,190 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     });
   };
 
+  const getSvgCoordinates = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    if (!svgRef.current || !editingDesign) return null;
+    const rect = svgRef.current.getBoundingClientRect();
+
+    const clickX = ((clientX - rect.left) / rect.width) * 1000;
+    const clickY = ((clientY - rect.top) / rect.height) * 600;
+    return { x: clickX, y: clickY };
+  };
+
+  const handleSvgMouseDown = (e: React.MouseEvent) => {
+    if (!editingDesign) return;
+
+    if (['text', 'line', 'arrow', 'double-arrow'].includes(currentTool)) {
+      e.stopPropagation();
+      e.preventDefault();
+
+      const coords = getSvgCoordinates(e.clientX, e.clientY);
+      if (!coords) return;
+
+      if (currentTool === 'text') {
+        const newText: AnnotationText = {
+          id: `text-${Date.now()}`,
+          x: coords.x,
+          y: coords.y,
+          text: 'Enter text...',
+          fontSize: annotationFontSize,
+          color: annotationColor
+        };
+        const currentAnns = editingDesign.annotations || { texts: [], lines: [] };
+        updateProperties({
+          annotations: {
+            ...currentAnns,
+            texts: [...(currentAnns.texts || []), newText]
+          }
+        });
+        setEditingTextId(newText.id);
+        setSelectedAnnotationId(newText.id);
+      } else {
+        setDrawingLineStart(coords);
+        setDrawingLineEnd(coords);
+      }
+    }
+  };
+
   const handleSvgMouseMove = (e: React.MouseEvent) => {
-    if (!activeDragFrame || !frameDragStart || !editingDesign) return;
+    if (!editingDesign) return;
 
-    // Calculate delta in screen pixels
-    const dx = e.clientX - frameDragStart.x;
-    const dy = e.clientY - frameDragStart.y;
+    if (currentTool === 'select' && draggingAnnotationId && dragAnnotationStart) {
+      e.stopPropagation();
+      e.preventDefault();
+      const coords = getSvgCoordinates(e.clientX, e.clientY);
+      if (coords) {
+        const dx = coords.x - dragAnnotationStart.x;
+        const dy = coords.y - dragAnnotationStart.y;
 
-    // Convert screen pixels delta to design mm using scale
-    const addFrames = editingDesign.additionalFrames || [];
-    const minX = Math.min(0, editingDesign.x || 0, ...addFrames.map(f => f.x));
-    const maxX = Math.max(editingDesign.width, (editingDesign.x || 0) + editingDesign.width, ...addFrames.map(f => f.x + f.width));
-    const minY = Math.min(0, editingDesign.y || 0, ...addFrames.map(f => f.y));
-    const maxY = Math.max(editingDesign.height, (editingDesign.y || 0) + editingDesign.height, ...addFrames.map(f => f.y + f.height));
-    const totalW = maxX - minX;
-    const totalH = maxY - minY;
-    const canvasMax = 340;
-    const maxVal = Math.max(totalW, totalH);
-    const baseScale = canvasMax / maxVal;
-    const scale = baseScale * (zoomLevel / 100);
+        const texts = editingDesign.annotations?.texts || [];
+        const lines = editingDesign.annotations?.lines || [];
 
-    // Convert dx and dy from pixels to mm
-    const deltaX = dx / scale;
-    const deltaY = dy / scale;
-
-    const newX = Math.round(frameDragStart.frameX + deltaX);
-    const newY = Math.round(frameDragStart.frameY + deltaY);
-
-    if (activeDragFrame.type === 'main') {
-      updateProperties({
-        x: newX,
-        y: newY
-      });
-    } else if (activeDragFrame.type === 'sub' && activeDragFrame.index !== undefined && editingDesign.additionalFrames) {
-      const updatedFrames = editingDesign.additionalFrames.map((f, i) => {
-        if (i === activeDragFrame.index) {
-          return { ...f, x: newX, y: newY };
+        if (texts.some(t => t.id === draggingAnnotationId)) {
+          const updatedTexts = texts.map(t =>
+            t.id === draggingAnnotationId
+              ? {
+                ...t,
+                x: (dragAnnotationStart.originalTextX || 0) + dx,
+                y: (dragAnnotationStart.originalTextY || 0) + dy
+              }
+              : t
+          );
+          updateProperties({
+            annotations: {
+              ...(editingDesign.annotations || { lines: [] }),
+              texts: updatedTexts
+            }
+          });
+        } else if (lines.some(l => l.id === draggingAnnotationId)) {
+          const updatedLines = lines.map(l =>
+            l.id === draggingAnnotationId
+              ? {
+                ...l,
+                x1: (dragAnnotationStart.originalLineX1 || 0) + dx,
+                y1: (dragAnnotationStart.originalLineY1 || 0) + dy,
+                x2: (dragAnnotationStart.originalLineX2 || 0) + dx,
+                y2: (dragAnnotationStart.originalLineY2 || 0) + dy
+              }
+              : l
+          );
+          updateProperties({
+            annotations: {
+              ...(editingDesign.annotations || { texts: [] }),
+              lines: updatedLines
+            }
+          });
         }
-        return f;
-      });
-      updateProperties({
-        additionalFrames: updatedFrames
-      });
+      }
+      return;
+    }
+
+    if (['line', 'arrow', 'double-arrow'].includes(currentTool) && drawingLineStart) {
+      e.stopPropagation();
+      e.preventDefault();
+      const coords = getSvgCoordinates(e.clientX, e.clientY);
+      if (coords) {
+        setDrawingLineEnd(coords);
+      }
+      return;
+    }
+
+    // Frame block dragging (hand tool) — activeDragFrame is only set when currentTool === 'hand'
+    if (activeDragFrame && frameDragStart) {
+      const dx = e.clientX - frameDragStart.x;
+      const dy = e.clientY - frameDragStart.y;
+
+      const addFrames = editingDesign.additionalFrames || [];
+      const minX = Math.min(0, editingDesign.x || 0, ...addFrames.map(f => f.x));
+      const maxX = Math.max(editingDesign.width, (editingDesign.x || 0) + editingDesign.width, ...addFrames.map(f => f.x + f.width));
+      const minY = Math.min(0, editingDesign.y || 0, ...addFrames.map(f => f.y));
+      const maxY = Math.max(editingDesign.height, (editingDesign.y || 0) + editingDesign.height, ...addFrames.map(f => f.y + f.height));
+      const totalW = maxX - minX;
+      const totalH = maxY - minY;
+      const canvasMax = 340;
+      const maxVal = Math.max(totalW, totalH);
+      const baseScale = canvasMax / maxVal;
+      const scale = baseScale * (zoomLevel / 100);
+
+      const deltaX = dx / scale;
+      const deltaY = dy / scale;
+
+      const newX = Math.round(frameDragStart.frameX + deltaX);
+      const newY = Math.round(frameDragStart.frameY + deltaY);
+
+      if (activeDragFrame.type === 'main') {
+        updateProperties({
+          x: newX,
+          y: newY
+        });
+      } else if (activeDragFrame.type === 'sub' && activeDragFrame.index !== undefined && editingDesign.additionalFrames) {
+        const updatedFrames = editingDesign.additionalFrames.map((f, i) => {
+          if (i === activeDragFrame.index) {
+            return { ...f, x: newX, y: newY };
+          }
+          return f;
+        });
+        updateProperties({
+          additionalFrames: updatedFrames
+        });
+      }
     }
   };
 
   const handleSvgMouseUp = () => {
+    if (draggingAnnotationId) {
+      setDraggingAnnotationId(null);
+      setDragAnnotationStart(null);
+      return;
+    }
+
+    if (['line', 'arrow', 'double-arrow'].includes(currentTool) && drawingLineStart && drawingLineEnd && editingDesign) {
+      const dist = Math.hypot(drawingLineEnd.x - drawingLineStart.x, drawingLineEnd.y - drawingLineStart.y);
+      if (dist > 5) {
+        const newLine: AnnotationLine = {
+          id: `line-${Date.now()}`,
+          x1: drawingLineStart.x,
+          y1: drawingLineStart.y,
+          x2: drawingLineEnd.x,
+          y2: drawingLineEnd.y,
+          thickness: annotationThickness,
+          color: annotationColor,
+          arrowType: currentTool === 'line' ? 'none' : currentTool === 'arrow' ? 'single' : 'double'
+        };
+
+        const currentAnns = editingDesign.annotations || { texts: [], lines: [] };
+        updateProperties({
+          annotations: {
+            ...currentAnns,
+            lines: [...(currentAnns.lines || []), newLine]
+          }
+        });
+        setSelectedAnnotationId(newLine.id);
+      }
+      setDrawingLineStart(null);
+      setDrawingLineEnd(null);
+      return;
+    }
+
     setActiveDragFrame(null);
     setFrameDragStart(null);
   };
@@ -434,7 +714,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const addFrames = editingDesign.additionalFrames || [];
     const newX = editingDesign.width + 100;
     const newY = 0;
-    
+
     const newFrame = {
       id: `frame-${Math.random().toString(36).substr(2, 9)}`,
       width: newFrameWidth,
@@ -472,6 +752,34 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       setAiPrompt(buildAutoPrompt(editingDesign));
     }
   }, [activeEditorTab, editingDesign]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!editingDesign || !selectedAnnotationId) return;
+
+      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') {
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        const texts = (editingDesign.annotations?.texts || []).filter(t => t.id !== selectedAnnotationId);
+        const lines = (editingDesign.annotations?.lines || []).filter(l => l.id !== selectedAnnotationId);
+        updateProperties({
+          annotations: {
+            texts,
+            lines
+          }
+        });
+        setSelectedAnnotationId(null);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [editingDesign, selectedAnnotationId]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     setIsDragging(true);
@@ -632,6 +940,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       const w3 = Math.round(width * 0.25);
       return [w1, w2, w3, width - w1 - w2 - w3];
     }
+    // Center-open 2 doors + sliders: [slider-left, door-left, door-right, slider-right]
+    if (preset === 'sliding-center-open-2') {
+      const sW = Math.round(width * 0.20);
+      const dW = Math.round(width * 0.30);
+      return [sW, dW, dW, width - sW - dW - dW];
+    }
     if (preset === 'telescopic-3') {
       const w1 = Math.round(width * 0.34);
       const w2 = Math.round(width * 0.33);
@@ -660,7 +974,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     }
 
     const configs: PanelConfig[] = paneWidths.map((_, index) => {
-      let type: 'fixed' | 'sliding' = 'sliding';
+      let type: 'fixed' | 'sliding' | 'openable' = 'sliding';
       let direction: 'left' | 'right' = 'left';
       let track = index % d.tracks + 1; // distribute across tracks
 
@@ -681,6 +995,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         type = (index === 0 || index === 3) ? 'fixed' : 'sliding';
         direction = index === 1 ? 'left' : 'right';
         track = (index === 0 || index === 3) ? 1 : 2;
+      } else if (d.preset === 'sliding-center-open-2') {
+        // [slider-L, door-L(opens left), door-R(opens right), slider-R]
+        if (index === 0) { type = 'sliding'; direction = 'left'; track = 1; }
+        else if (index === 1) { type = 'openable'; direction = 'left'; track = 2; }
+        else if (index === 2) { type = 'openable'; direction = 'right'; track = 3; }
+        else { type = 'sliding'; direction = 'right'; track = 4; }
       } else if (d.preset === 'telescopic-3') {
         type = index === 0 ? 'fixed' : 'sliding';
         direction = 'left';
@@ -763,7 +1083,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
   // Price Calculation Engine
   const calculatePrice = (d: Design): number => {
-    const calculateSingleFramePrice = (w: number, h: number, preset: string, tracks: number, profileWidth: number, glass: string, colorName: string, qty: number): number => {
+    const calculateSingleFramePrice = (w: number, h: number, preset: string, tracks: number, profileWidth: number, glass: string, _colorName: string, qty: number): number => {
       const areaSqM = (w / 1000) * (h / 1000);
       const perimeterM = ((w + h) * 2) / 1000;
 
@@ -778,7 +1098,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       const rollerCount = tracks * 2;
       const rollerCost = rollerCount * 250;
       const lockCost = qty * 800;
-      const colorFactor = colorName === 'Custom' ? 1.2 : 1.0;
 
       return (areaSqM * seriesRate) + (areaSqM * glassRate) + (perimeterM * profileWidth * 10) + rollerCost + lockCost;
     };
@@ -820,7 +1139,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       // Auto-adjust tracks when preset changes
       if ('preset' in changes) {
         const presetStr = changes.preset as string;
-        if (presetStr.includes('-2')) updated.tracks = 2;
+        if (presetStr === 'sliding-center-open-2') updated.tracks = 4;
+        else if (presetStr.includes('-2')) updated.tracks = 2;
         else if (presetStr.includes('-3')) updated.tracks = 3;
         else if (presetStr.includes('-4')) updated.tracks = 4;
         else if (presetStr.includes('-1')) updated.tracks = 1;
@@ -901,6 +1221,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       case 'sliding-2': return '2-Track 2-Pane Sliding';
       case 'sliding-3': return '3-Track 3-Pane Sliding';
       case 'sliding-4': return '3-Track 4-Pane Double Sliding';
+      case 'sliding-center-open-2': return 'Center Open 2-Door + Sliders';
       case 'telescopic-3': return '3-Track 3-Pane Telescopic';
       case 'telescopic-4': return '4-Track 4-Pane Telescopic';
       case 'pocket-2': return 'Pocket Double Slider';
@@ -935,6 +1256,28 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     return { fill, isMesh };
   };
 
+  const renderArrowHead = (x1: number, y1: number, x2: number, y2: number, color: string, thickness: number) => {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLength = Math.max(10, thickness * 4);
+    const headAngle = Math.PI / 6;
+
+    const x_tip = x2;
+    const y_tip = y2;
+
+    const x_left = x2 - headLength * Math.cos(angle - headAngle);
+    const y_left = y2 - headLength * Math.sin(angle - headAngle);
+
+    const x_right = x2 - headLength * Math.cos(angle + headAngle);
+    const y_right = y2 - headLength * Math.sin(angle + headAngle);
+
+    return (
+      <polygon
+        points={`${x_tip},${y_tip} ${x_left},${y_left} ${x_right},${y_right}`}
+        fill={color}
+      />
+    );
+  };
+
   // SVG Renderer helper for the CAD diagram and the card preview
   const renderSVGDiagram = (d: Design, isCard: boolean = false) => {
     const addFrames = (!isCard && d.additionalFrames) ? d.additionalFrames : [];
@@ -960,20 +1303,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const offY = isCard ? 10 : 40;
 
     const outerW = svgW + (offX * 2);
-    const outerH = svgH + (offY * 2) + (isCard ? 0 : 70);
+    const outerH = svgH + (offY * 2) + (isCard ? 0 : 100);
 
     const strokeColor = d.color;
-
-    const getArchPath = (W: number, H: number, A: number, inset: number) => {
-      const x1 = inset;
-      const x2 = W - inset;
-      const yBottom = H - inset;
-      const yShoulder = A + inset;
-      const yPeak = inset;
-      
-      return `M ${x1},${yBottom} L ${x1},${yShoulder} Q ${W/2},${yPeak} ${x2},${yShoulder} L ${x2},${yBottom} Z`;
-    };
-
     const renderSingleFrame = (
       frameWidthVal: number,
       frameHeightVal: number,
@@ -982,41 +1314,87 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       isSub: boolean,
       subIndex?: number
     ) => {
-      const frameBendVal = isSub 
-        ? (addFrames[subIndex!]?.bendHeight || 0) 
-        : (d.bendHeight || 0);
-      const frameThicknessVal = isSub 
-        ? (addFrames[subIndex!]?.frameThickness !== undefined ? addFrames[subIndex!]?.frameThickness : d.profileWidth)
-        : d.profileWidth;
+      const tL: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].thicknessLeft ?? addFrames[subIndex!].frameThickness ?? d.profileWidth)
+        : (d.thicknessLeft ?? d.profileWidth);
 
+      const tR: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].thicknessRight ?? addFrames[subIndex!].frameThickness ?? d.profileWidth)
+        : (d.thicknessRight ?? d.profileWidth);
+
+      const tT: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].thicknessTop ?? addFrames[subIndex!].frameThickness ?? d.profileWidth)
+        : (d.thicknessTop ?? d.profileWidth);
+
+      const tB: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].thicknessBottom ?? addFrames[subIndex!].frameThickness ?? d.profileWidth)
+        : (d.thicknessBottom ?? d.profileWidth);
+
+      const bL: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].bendLeft ?? 0)
+        : (d.bendLeft ?? 0);
+
+      const bR: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].bendRight ?? 0)
+        : (d.bendRight ?? 0);
+
+      const bT: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].bendTop ?? addFrames[subIndex!].bendHeight ?? 0)
+        : (d.bendTop ?? d.bendHeight ?? 0);
+
+      const bB: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].bendBottom ?? 0)
+        : (d.bendBottom ?? 0);
+
+      const rA: number = (isSub && addFrames[subIndex!])
+        ? (addFrames[subIndex!].rotationAngle ?? 0)
+        : (d.rotationAngle ?? 0);
+
+      const blockText = isSub
+        ? (addFrames[subIndex!]?.blockText ?? '')
+        : (d.blockText ?? '');
+
+      const holes = isSub
+        ? (addFrames[subIndex!]?.holes ?? [])
+        : (d.holes ?? []);
+
+      const innerWidth = frameWidthVal - tL - tR;
       const tempDesign: Design = {
         ...d,
-        width: frameWidthVal,
+        width: innerWidth,
         height: frameHeightVal,
         preset: framePreset,
         panelConfigs: framePanelConfigs
       };
-      
+
       const paneWidths = getPaneWidths(tempDesign);
       const paneOffsets = getPaneOffsets(tempDesign, paneWidths, panelDisplacement, isCard);
       const configs = tempDesign.panelConfigs || [];
       const renderConfigs = isCard || isInsideView ? configs : [...configs].reverse();
-      
+
       const frameSvgW = frameWidthVal * scale;
       const frameSvgH = frameHeightVal * scale;
-      const frameSvgBend = frameBendVal * scale;
-      const frameSvgThickness = frameThicknessVal * scale;
+      const tL_svg = tL * scale;
+      const tR_svg = tR * scale;
+      const tT_svg = tT * scale;
+      const tB_svg = tB * scale;
+      const bL_svg = bL * scale;
+      const bR_svg = bR * scale;
+      const bT_svg = bT * scale;
+      const bB_svg = bB * scale;
 
       const frameId = isSub ? `sub-${subIndex}` : `main-${d.id}`;
 
-      const outerPath = getArchPath(frameSvgW, frameSvgH, frameSvgBend, 0);
-      const innerPath = getArchPath(frameSvgW, frameSvgH, frameSvgBend, frameSvgThickness);
+      const outerPath = `M 0,0 Q ${frameSvgW / 2},${-bT_svg} ${frameSvgW},0 Q ${frameSvgW + bR_svg},${frameSvgH / 2} ${frameSvgW},${frameSvgH} Q ${frameSvgW / 2},${frameSvgH + bB_svg} 0,${frameSvgH} Q ${-bL_svg},${frameSvgH / 2} 0,0 Z`;
+
+      const innerPath = `M ${tL_svg},${tT_svg} Q ${(frameSvgW - tR_svg + tL_svg) / 2},${tT_svg - bT_svg} ${frameSvgW - tR_svg},${tT_svg} Q ${frameSvgW - tR_svg + bR_svg},${(frameSvgH - tB_svg + tT_svg) / 2} ${frameSvgW - tR_svg},${frameSvgH - tB_svg} Q ${(frameSvgW - tR_svg + tL_svg) / 2},${frameSvgH - tB_svg + bB_svg} ${tL_svg},${frameSvgH - tB_svg} Q ${tL_svg - bL_svg},${(frameSvgH - tB_svg + tT_svg) / 2} ${tL_svg},${tT_svg} Z`;
 
       return (
-        <g 
+        <g
           className={`frame-block ${isSub ? 'sub-frame' : 'main-frame'}`}
           onMouseDown={(e) => handleFrameMouseDown(e, isSub ? 'sub' : 'main', subIndex)}
           style={{ cursor: currentTool === 'hand' ? 'grab' : 'default' }}
+          transform={rA ? `rotate(${rA}, ${frameSvgW / 2}, ${frameSvgH / 2})` : undefined}
         >
           <defs>
             <clipPath id={`clip-${frameId}`}>
@@ -1042,17 +1420,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           {/* 2. Glass / Mesh panes clipped inside the arched frame */}
           <g clipPath={`url(#clip-${frameId})`}>
             {paneWidths.map((pw, index) => {
-              const paneX = paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale;
+              const paneX = tL_svg + (paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale);
               const paneW = pw * scale;
               const borderSpacing = isCard ? 1.5 : 3;
 
               const offset = paneOffsets[index] * scale;
               const renderX = paneX + borderSpacing + offset;
               const renderW = paneW - (borderSpacing * 2);
-              const renderH = frameSvgH - (borderSpacing * 2);
+              const renderH = frameSvgH - tT_svg - tB_svg - (borderSpacing * 2);
+              const renderY = tT_svg + borderSpacing;
 
               const conf = renderConfigs[index];
               const isFixed = conf ? conf.type === 'fixed' : false;
+              const isOpenable = conf ? conf.type === 'openable' : false;
               const slideDir = conf ? conf.direction : 'left';
 
               const panelGlass = conf?.glass || d.glass;
@@ -1063,11 +1443,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 <g key={index} className="transition-transform duration-200">
                   <rect
                     x={renderX}
-                    y={borderSpacing}
+                    y={renderY}
                     width={renderW}
                     height={renderH}
                     fill={paneFill}
-                    stroke={strokeColor}
+                    stroke={isOpenable ? '#f59e0b' : strokeColor}
                     strokeWidth={isCard ? 1.5 : 3.5}
                     className="transition-colors duration-300"
                   />
@@ -1075,16 +1455,72 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   {isMesh && (
                     <rect
                       x={renderX}
-                      y={borderSpacing}
+                      y={renderY}
                       width={renderW}
                       height={renderH}
                       fill="url(#meshPattern)"
                     />
                   )}
 
-                  {!isCard && !isMesh && (
+                  {/* Door-swing arc for openable panels */}
+                  {!isCard && isOpenable && (() => {
+                    const hingeX = slideDir === 'left' ? renderX : renderX + renderW;
+                    const swingR = Math.min(renderW, renderH * 0.7);
+                    const arcEndX = slideDir === 'left'
+                      ? hingeX + swingR
+                      : hingeX - swingR;
+                    const sweep = slideDir === 'left' ? 0 : 1;
+                    return (
+                      <g className="pointer-events-none">
+                        {/* Door panel closed position line */}
+                        <line
+                          x1={hingeX}
+                          y1={renderY}
+                          x2={hingeX}
+                          y2={renderY + renderH}
+                          stroke="#f59e0b"
+                          strokeWidth={1}
+                          strokeDasharray="4,3"
+                        />
+                        {/* Swing arc */}
+                        <path
+                          d={`M ${hingeX} ${renderY} A ${renderH * 0.7} ${renderH * 0.7} 0 0 ${sweep === 0 ? 1 : 0} ${arcEndX} ${renderY}`}
+                          fill="rgba(245,158,11,0.07)"
+                          stroke="#f59e0b"
+                          strokeWidth={1}
+                          strokeDasharray="5,4"
+                        />
+                        {/* Open door line */}
+                        <line
+                          x1={hingeX}
+                          y1={renderY}
+                          x2={arcEndX}
+                          y2={renderY}
+                          stroke="#f59e0b"
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                        {/* Hinge dot */}
+                        <circle cx={hingeX} cy={renderY} r={3} fill="#f59e0b" />
+                        <circle cx={hingeX} cy={renderY + renderH} r={3} fill="#f59e0b" />
+                        {/* Open direction arrow */}
+                        <path
+                          d={slideDir === 'left'
+                            ? `M ${hingeX + swingR * 0.65} ${renderY - 8} L ${hingeX + swingR * 0.85} ${renderY - 4} L ${hingeX + swingR * 0.65} ${renderY}`
+                            : `M ${hingeX - swingR * 0.65} ${renderY - 8} L ${hingeX - swingR * 0.85} ${renderY - 4} L ${hingeX - swingR * 0.65} ${renderY}`
+                          }
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    );
+                  })()}
+
+                  {!isCard && !isMesh && !isOpenable && (
                     <path
-                      d={`M ${renderX + 15} ${borderSpacing + renderH - 10} L ${renderX + renderW - 10} ${borderSpacing + 15}`}
+                      d={`M ${renderX + 15} ${renderY + renderH - 10} L ${renderX + renderW - 10} ${renderY + 15}`}
                       stroke="rgba(255, 255, 255, 0.12)"
                       strokeWidth={1}
                       strokeDasharray="10, 8"
@@ -1092,13 +1528,22 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   )}
 
                   {!isCard && (
-                    <g transform={`translate(${renderX + renderW / 2}, ${frameSvgH / 2 + (frameSvgBend > 0 ? frameSvgBend / 3 : 0)})`}>
-                      <circle r={10} fill="#1e293b" stroke="rgba(255,255,255,0.2)" strokeWidth={1} />
+                    <g transform={`translate(${renderX + renderW / 2}, ${renderY + renderH / 2})`}>
+                      <circle r={10} fill={isOpenable ? '#431407' : '#1e293b'} stroke={isOpenable ? 'rgba(245,158,11,0.4)' : 'rgba(255,255,255,0.2)'} strokeWidth={1} />
 
                       {isFixed ? (
                         <g transform="translate(-4.5, -5)">
                           <Lock className="w-2.5 h-2.5 text-slate-500" />
                         </g>
+                      ) : isOpenable ? (
+                        <>
+                          <text y={3} textAnchor="middle" fill="#f59e0b" fontSize={7} fontWeight="bold">D{isInsideView ? index + 1 : paneWidths.length - index}</text>
+                          {slideDir === 'left' ? (
+                            <path d="M -18 0 L -25 0 M -22 -3 L -25 0 L -22 3" fill="none" stroke="#f59e0b" strokeWidth={1.5} strokeLinecap="round" />
+                          ) : (
+                            <path d="M 18 0 L 25 0 M 22 -3 L 25 0 L 22 3" fill="none" stroke="#f59e0b" strokeWidth={1.5} strokeLinecap="round" />
+                          )}
+                        </>
                       ) : (
                         <>
                           <text y={3} textAnchor="middle" fill="#818cf8" fontSize={7} fontWeight="bold">S{isInsideView ? index + 1 : paneWidths.length - index}</text>
@@ -1120,8 +1565,55 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </g>
                   )}
 
+                  {/* Sash Handle Accessory */}
+                  {!isCard && (() => {
+                    const handleType = conf?.handleType ?? (isFixed ? 'none' : 'd-handle');
+                    if (handleType === 'none') return null;
+
+                    const handleSide = conf?.handleSide ?? (isInsideView ? 'right' : 'left');
+                    const hHeight = conf?.handleHeight ?? 1000;
+                    const handleY = renderY + renderH - (hHeight / frameHeightVal) * renderH;
+                    const safeHandleY = Math.max(renderY + 20, Math.min(renderY + renderH - 20, handleY));
+                    const handleX = handleSide === 'left' ? renderX + 8 : renderX + renderW - 8;
+
+                    if (handleType === 'd-handle') {
+                      return (
+                        <g transform={`translate(${handleX}, ${safeHandleY})`} className="pointer-events-none">
+                          <rect x={-1.5} y={-16} width={3} height={32} fill="#e2e8f0" stroke="#475569" strokeWidth={0.5} rx={0.5} />
+                          <rect x={-3} y={-12} width={6} height={24} fill="#f8fafc" stroke="#1e293b" strokeWidth={0.75} rx={1} />
+                        </g>
+                      );
+                    }
+                    if (handleType === 'recessed') {
+                      return (
+                        <g transform={`translate(${handleX}, ${safeHandleY})`} className="pointer-events-none">
+                          <rect x={-3} y={-10} width={6} height={20} fill="#090d16" stroke="#475569" strokeWidth={0.5} rx={1.5} />
+                          <rect x={-1.5} y={-7} width={3} height={14} fill="#1e293b" rx={0.5} />
+                        </g>
+                      );
+                    }
+                    if (handleType === 'lever') {
+                      return (
+                        <g transform={`translate(${handleX}, ${safeHandleY})`} className="pointer-events-none">
+                          <rect x={-2.5} y={-10} width={5} height={20} fill="#e2e8f0" stroke="#475569" strokeWidth={0.5} rx={1} />
+                          <circle cy={4} r={0.75} fill="#1e293b" />
+                          <rect x={handleSide === 'left' ? 0 : -12} y={-4} width={12} height={2.5} fill="#f8fafc" stroke="#1e293b" strokeWidth={0.5} rx={0.5} />
+                        </g>
+                      );
+                    }
+                    if (handleType === 'pull-lock') {
+                      return (
+                        <g transform={`translate(${handleX}, ${safeHandleY})`} className="pointer-events-none">
+                          <rect x={-1.5} y={-7} width={3} height={14} fill="#e2e8f0" stroke="#475569" strokeWidth={0.5} rx={0.5} />
+                          <circle cy={0} r={2} fill="#f8fafc" stroke="#1e293b" strokeWidth={0.5} />
+                        </g>
+                      );
+                    }
+                    return null;
+                  })()}
+
                   {!isCard && (
-                    <g transform={`translate(${renderX + renderW / 2}, ${18 + (frameSvgBend > 0 ? frameSvgBend / 2 : 0)})`}>
+                    <g transform={`translate(${renderX + renderW / 2}, ${renderY + 18})`}>
                       <rect x={-10} y={-8} width={20} height={13} rx={2} fill="#0f172a" stroke="rgba(255,255,255,0.2)" strokeWidth={0.5} />
                       <text textAnchor="middle" y={2} fill="#f1f5f9" fontSize={8} fontWeight="bold">
                         S{isInsideView ? index + 1 : paneWidths.length - index}
@@ -1134,7 +1626,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           </g>
 
           {!isCard && (
-            <g transform={`translate(${frameSvgW / 2}, ${frameSvgH / 2 + (frameSvgBend > 0 ? frameSvgBend / 3 : 0)})`}>
+            <g transform={`translate(${frameSvgW / 2}, ${frameSvgH / 2})`}>
               <rect x={-40} y={-9} width={80} height={18} rx={4} fill="rgba(15, 23, 42, 0.85)" stroke="rgba(255,255,255,0.15)" strokeWidth={0.5} />
               <text textAnchor="middle" y={3} fill="#f1f5f9" fontSize={8} fontWeight="bold">
                 {frameWidthVal} x {frameHeightVal} mm
@@ -1142,33 +1634,182 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </g>
           )}
 
+          {!isCard && blockText && (
+            <g transform={`translate(${frameSvgW / 2}, ${frameSvgH / 2 + 18})`}>
+              <rect
+                x={-Math.max(40, blockText.length * 4.5)}
+                y={-8}
+                width={Math.max(80, blockText.length * 9)}
+                height={16}
+                rx={4}
+                fill="rgba(30, 41, 59, 0.9)"
+                stroke="rgba(255, 255, 255, 0.15)"
+                strokeWidth={0.5}
+              />
+              <text textAnchor="middle" y={3} fill="#818cf8" fontSize={8} fontWeight="bold" fontFamily="monospace">
+                {blockText}
+              </text>
+            </g>
+          )}
+
+          {/* Visual Drilling Holes */}
+          {!isCard && (holes || []).map((hole) => (
+            <g key={hole.id} className="pointer-events-none">
+              <line x1={hole.x - 5} y1={hole.y} x2={hole.x + 5} y2={hole.y} stroke="#f59e0b" strokeWidth={0.5} strokeDasharray="1, 1" />
+              <line x1={hole.x} y1={hole.y - 5} x2={hole.x} y2={hole.y + 5} stroke="#f59e0b" strokeWidth={0.5} strokeDasharray="1, 1" />
+              <circle
+                cx={hole.x}
+                cy={hole.y}
+                r={hole.diameter / 2}
+                fill="#090d16"
+                stroke="#f59e0b"
+                strokeWidth={1}
+              />
+              <text
+                x={hole.x}
+                y={hole.y - hole.diameter / 2 - 3}
+                textAnchor="middle"
+                fill="#f59e0b"
+                fontSize={6}
+                fontWeight="bold"
+                fontFamily="monospace"
+              >
+                Ø{hole.diameter}
+              </text>
+            </g>
+          ))}
+
           {!isCard && isSub && currentTool === 'select' && (
-            <g 
-              transform={`translate(${frameSvgW - 12}, ${12 + (frameSvgBend > 0 ? frameSvgBend / 2 : 0)})`}
+            <g
+              transform={`translate(${frameSvgW - 12}, 12)`}
               onClick={(e) => {
                 e.stopPropagation();
                 handleDeleteSubFrame(subIndex!);
               }}
               style={{ cursor: 'pointer' }}
-              title="Delete this block"
             >
               <circle r={9} fill="#ef4444" />
               <path d="M -4 -4 L 4 4 M 4 -4 L -4 4" stroke="#ffffff" strokeWidth={1.5} strokeLinecap="round" />
             </g>
           )}
+
+          {/* ─── Per-panel width dimension lines (CAD style) ─── */}
+          {!isCard && (() => {
+            const dimY = frameSvgH + 8;   // starts just below the frame bottom
+            const lineY = dimY + 4;        // horizontal dim line
+            const textY = dimY + 20;       // label text baseline
+            const tickH = 7;              // tick mark height
+
+            return (
+              <g className="panel-dims" style={{ pointerEvents: 'none' }}>
+                {paneWidths.map((pw, idx) => {
+                  const paneX = tL_svg + paneWidths.slice(0, idx).reduce((a, b) => a + b, 0) * scale;
+                  const paneWsvg = pw * scale;
+                  const cx = paneX + paneWsvg / 2;
+
+                  // dim line segment for this pane
+                  const lineX1 = paneX;
+                  const lineX2 = paneX + paneWsvg;
+                  const paneWidthLabel = sizeUnit === 'mm'
+                    ? `${Math.round(pw)}`
+                    : `${(pw / 304.8).toFixed(2)}`;
+
+                  return (
+                    <g key={idx}>
+                      {/* Left tick */}
+                      <line x1={lineX1} y1={dimY} x2={lineX1} y2={dimY + tickH} stroke="#64748b" strokeWidth={0.75} />
+                      {/* Right tick */}
+                      <line x1={lineX2} y1={dimY} x2={lineX2} y2={dimY + tickH} stroke="#64748b" strokeWidth={0.75} />
+                      {/* Horizontal dim line with arrows */}
+                      <line x1={lineX1} y1={lineY} x2={lineX2} y2={lineY} stroke="#64748b" strokeWidth={0.75} />
+                      {/* Left arrow */}
+                      <path d={`M ${lineX1 + 5} ${lineY - 2.5} L ${lineX1} ${lineY} L ${lineX1 + 5} ${lineY + 2.5}`} fill="none" stroke="#64748b" strokeWidth={0.75} />
+                      {/* Right arrow */}
+                      <path d={`M ${lineX2 - 5} ${lineY - 2.5} L ${lineX2} ${lineY} L ${lineX2 - 5} ${lineY + 2.5}`} fill="none" stroke="#64748b" strokeWidth={0.75} />
+                      {/* Width label badge */}
+                      <rect
+                        x={cx - (paneWidthLabel.length * 3.8 + 4)}
+                        y={textY - 9}
+                        width={paneWidthLabel.length * 7.6 + 8}
+                        height={13}
+                        rx={2}
+                        fill="#090d16"
+                      />
+                      <text
+                        x={cx}
+                        y={textY}
+                        textAnchor="middle"
+                        fill="#e2e8f0"
+                        fontSize={9}
+                        fontWeight="bold"
+                        fontFamily="monospace"
+                      >
+                        {paneWidthLabel}
+                      </text>
+
+                      {/* Sash label at top of panel (S1, S2…) */}
+                      <rect
+                        x={cx - 10}
+                        y={tT_svg - 16}
+                        width={20}
+                        height={14}
+                        rx={2}
+                        fill="#0f172a"
+                        stroke="rgba(255,255,255,0.15)"
+                        strokeWidth={0.5}
+                      />
+                      <text
+                        x={cx}
+                        y={tT_svg - 6}
+                        textAnchor="middle"
+                        fill="#94a3b8"
+                        fontSize={8}
+                        fontWeight="bold"
+                        fontFamily="monospace"
+                      >
+                        S{idx + 1}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Vertical connector ticks from frame bottom to dim line start */}
+                <line x1={tL_svg} y1={frameSvgH} x2={tL_svg} y2={dimY} stroke="#334155" strokeWidth={0.5} strokeDasharray="2,2" />
+                <line x1={frameSvgW - tR_svg} y1={frameSvgH} x2={frameSvgW - tR_svg} y2={dimY} stroke="#334155" strokeWidth={0.5} strokeDasharray="2,2" />
+              </g>
+            );
+          })()}
         </g>
       );
     };
 
+    // For the full CAD viewport: use a fixed 1000×600 canvas so annotations can
+    // be placed anywhere over the white background. The frame is centered inside.
+    const canvasVW = 1000;
+    const canvasVH = 600;
+    // Where the frame group's top-left corner sits inside the 1000×600 canvas:
+    const frameOriginX = (canvasVW - outerW) / 2;
+    const frameOriginY = (canvasVH - outerH) / 2;
+
     return (
-      <svg 
-        width={isCard ? '100%' : outerW} 
-        height={isCard ? '100%' : outerH} 
-        viewBox={`0 0 ${outerW} ${outerH}`} 
+      <svg
+        ref={svgRef}
+        width={isCard ? '100%' : '100%'}
+        height={isCard ? '100%' : '100%'}
+        viewBox={isCard ? `0 0 ${outerW} ${outerH}` : `0 0 ${canvasVW} ${canvasVH}`}
         className="select-none transition-all duration-200"
+        onMouseDown={handleSvgMouseDown}
         onMouseMove={handleSvgMouseMove}
         onMouseUp={handleSvgMouseUp}
         onMouseLeave={handleSvgMouseUp}
+        style={isCard ? {} : {
+          display: 'block',
+          width: '100%',
+          height: '100%',
+          cursor: currentTool === 'text' ? 'text'
+            : ['line', 'arrow', 'double-arrow'].includes(currentTool) ? 'crosshair'
+              : 'default'
+        }}
       >
         <defs>
           <pattern id="meshPattern" width="6" height="6" patternUnits="userSpaceOnUse">
@@ -1176,7 +1817,13 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           </pattern>
         </defs>
 
-        <g transform={`translate(${offX}, ${offY})`}>
+        {/* Full canvas transparent hit zone so clicks anywhere are captured */}
+        {!isCard && (
+          <rect x={0} y={0} width={canvasVW} height={canvasVH} fill="transparent" />
+        )}
+
+        {/* Frame content group – centered inside the 1000×600 canvas */}
+        <g transform={isCard ? `translate(${offX}, ${offY})` : `translate(${frameOriginX + offX}, ${frameOriginY + offY})`}>
           {/* Main Frame Group */}
           <g transform={`translate(${((d.x || 0) - minX) * scale}, ${((d.y || 0) - minY) * scale})`}>
             {renderSingleFrame(d.width, d.height, d.preset, d.panelConfigs, false)}
@@ -1208,8 +1855,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </g>
               </g>
 
-              {/* Bottom Overall Width Dimension */}
-              <g transform={`translate(0, ${svgH + 28})`}>
+              {/* Bottom Overall Width Dimension – pushed down to make room for per-panel dims */}
+              <g transform={`translate(0, ${svgH + 56})`}>
                 <line x1={0} y1={0} x2={svgW} stroke="#64748b" strokeWidth={1} />
                 <path d={`M 0 -3 L -5 0 L 0 3 M ${svgW} -3 L ${svgW + 5} 0 L ${svgW} 3`} fill="none" stroke="#64748b" strokeWidth={1} />
                 <line x1={0} y1={-5} x2={0} y2={10} stroke="#475569" strokeWidth={0.5} />
@@ -1225,7 +1872,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </g>
 
               {/* Floor Level Aperture Line */}
-              <g transform={`translate(0, ${svgH + 50})`}>
+              <g transform={`translate(0, ${svgH + 82})`}>
                 <line x1={-10} y1={10} x2={svgW + 10} y2={10} stroke="#475569" strokeWidth={2} strokeDasharray="4, 4" />
                 <line x1={-10} y1={10} x2={svgW + 10} y2={10} stroke="#334155" strokeWidth={1} />
 
@@ -1241,21 +1888,160 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </>
           )}
         </g>
+
+        {/* Render Text Annotations */}
+        {!isCard && d.annotations?.texts && d.annotations.texts.map((text) => {
+          const isSelected = selectedAnnotationId === text.id;
+          return (
+            <g
+              key={text.id}
+              onMouseDown={(e) => {
+                if (currentTool !== 'select') return;
+                e.stopPropagation();
+                setSelectedAnnotationId(text.id);
+                const coords = getSvgCoordinates(e.clientX, e.clientY);
+                if (coords) {
+                  setDraggingAnnotationId(text.id);
+                  setDragAnnotationStart({
+                    x: coords.x,
+                    y: coords.y,
+                    originalTextX: text.x,
+                    originalTextY: text.y
+                  });
+                }
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingTextId(text.id);
+                setSelectedAnnotationId(text.id);
+              }}
+              className="cursor-pointer"
+            >
+              {isSelected && (
+                <rect
+                  x={text.x - (text.text.length * text.fontSize * 0.3) - 6}
+                  y={text.y - text.fontSize - 2}
+                  width={text.text.length * text.fontSize * 0.6 + 12}
+                  height={text.fontSize + 8}
+                  fill="none"
+                  stroke="#4f46e5"
+                  strokeWidth={1}
+                  strokeDasharray="2, 2"
+                />
+              )}
+              <text
+                x={text.x}
+                y={text.y}
+                textAnchor="middle"
+                fill={text.color}
+                fontSize={text.fontSize}
+                fontWeight="bold"
+                fontFamily="sans-serif"
+              >
+                {text.text}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Render Line/Arrow Annotations */}
+        {!isCard && d.annotations?.lines && d.annotations.lines.map((line) => {
+          const isSelected = selectedAnnotationId === line.id;
+          return (
+            <g
+              key={line.id}
+              onMouseDown={(e) => {
+                if (currentTool !== 'select') return;
+                e.stopPropagation();
+                setSelectedAnnotationId(line.id);
+                const coords = getSvgCoordinates(e.clientX, e.clientY);
+                if (coords) {
+                  setDraggingAnnotationId(line.id);
+                  setDragAnnotationStart({
+                    x: coords.x,
+                    y: coords.y,
+                    originalLineX1: line.x1,
+                    originalLineY1: line.y1,
+                    originalLineX2: line.x2,
+                    originalLineY2: line.y2
+                  });
+                }
+              }}
+              className="cursor-pointer"
+            >
+              {isSelected && (
+                <line
+                  x1={line.x1}
+                  y1={line.y1}
+                  x2={line.x2}
+                  y2={line.y2}
+                  stroke="#4f46e5"
+                  strokeWidth={line.thickness + 3}
+                  opacity={0.3}
+                  strokeLinecap="round"
+                />
+              )}
+              <line
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                stroke={line.color}
+                strokeWidth={line.thickness}
+                strokeLinecap="round"
+              />
+              {(line.arrowType === 'single' || line.arrowType === 'double') &&
+                renderArrowHead(line.x1, line.y1, line.x2, line.y2, line.color, line.thickness)
+              }
+              {line.arrowType === 'double' &&
+                renderArrowHead(line.x2, line.y2, line.x1, line.y1, line.color, line.thickness)
+              }
+            </g>
+          );
+        })}
+
+        {/* Render Active Drawing Line Preview */}
+        {!isCard && drawingLineStart && drawingLineEnd && (
+          <g className="pointer-events-none">
+            <line
+              x1={drawingLineStart.x}
+              y1={drawingLineStart.y}
+              x2={drawingLineEnd.x}
+              y2={drawingLineEnd.y}
+              stroke={annotationColor}
+              strokeWidth={annotationThickness}
+              strokeDasharray="4, 3"
+              strokeLinecap="round"
+            />
+            {(currentTool === 'arrow' || currentTool === 'double-arrow') &&
+              renderArrowHead(drawingLineStart.x, drawingLineStart.y, drawingLineEnd.x, drawingLineEnd.y, annotationColor, annotationThickness)
+            }
+            {currentTool === 'double-arrow' &&
+              renderArrowHead(drawingLineEnd.x, drawingLineEnd.y, drawingLineStart.x, drawingLineStart.y, annotationColor, annotationThickness)
+            }
+          </g>
+        )}
       </svg>
     );
   };
 
   // Renders the design in 3D Isometric View with rotation and depth sorting
   const render3DDiagram = (d: Design) => {
-    const basePaneWidths = getPaneWidths(d);
-
-    // Reverse panels visually if looking from the outside (mirror layout)
-    const paneWidths = isInsideView ? basePaneWidths : [...basePaneWidths].reverse();
-    const paneOffsets = getPaneOffsets(d, paneWidths, panelDisplacement, false);
+    const tL = d.thicknessLeft !== undefined ? d.thicknessLeft : d.profileWidth;
+    const tR = d.thicknessRight !== undefined ? d.thicknessRight : d.profileWidth;
+    const tT = d.thicknessTop !== undefined ? d.thicknessTop : d.profileWidth;
+    const tB = d.thicknessBottom !== undefined ? d.thicknessBottom : d.profileWidth;
 
     const height = d.height;
     const width = d.width;
     const trackCount = d.tracks;
+
+    const innerWidth = width - tL - tR;
+    const basePaneWidths = getPaneWidths({ ...d, width: innerWidth });
+
+    // Reverse panels visually if looking from the outside (mirror layout)
+    const paneWidths = isInsideView ? basePaneWidths : [...basePaneWidths].reverse();
+    const paneOffsets = getPaneOffsets(d, paneWidths, panelDisplacement, false);
 
     // Total depth in mm based on tracks (40mm per track)
     const depth = trackCount * 40;
@@ -1289,12 +2075,25 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const radX = (rotation.x * Math.PI) / 180;
     const radY = (rotation.y * Math.PI) / 180;
 
+    const blockRot = d.rotationAngle || 0;
+    const radBlock = (blockRot * Math.PI) / 180;
+    const cosB = Math.cos(radBlock);
+    const sinB = Math.sin(radBlock);
+
     // Project 3D (x, y, z) to rotated 2D (x, y) coordinates with depth
     const project = (x: number, y: number, z: number) => {
       // 1. Translate to center
-      const dx = x - cx;
-      const dy = y - cy;
+      let dx = x - cx;
+      let dy = y - cy;
       const dz = z - cz;
+
+      // Rotate around Z-axis by block rotation angle (roll)
+      if (blockRot) {
+        const rx_temp = dx * cosB - dy * sinB;
+        const ry_temp = dx * sinB + dy * cosB;
+        dx = rx_temp;
+        dy = ry_temp;
+      }
 
       // 2. Rotate around X-axis (pitch)
       const cosX = Math.cos(radX);
@@ -1452,8 +2251,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         </g>
       );
     };
-
-    const frameWidth = d.profileWidth;
     const renderList: { zDepth: number; render: () => React.JSX.Element }[] = [];
 
     // View-specific styling and explosion
@@ -1467,40 +2264,40 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     // 1. Add Outer Frame members to render list
     // Bottom track/sill
     renderList.push({
-      zDepth: project(width / 2, frameWidth / 2 - explodeOffset, depth / 2).zDepth,
+      zDepth: project(width / 2, tB / 2 - explodeOffset, depth / 2).zDepth,
       render: () => (
         <g key="frame-sill">
-          {renderCuboid(0, -explodeOffset, 0, width, frameWidth - explodeOffset, depth, frameFill, frameStroke)}
+          {renderCuboid(0, -explodeOffset, 0, width, tB - explodeOffset, depth, frameFill, frameStroke)}
         </g>
       )
     });
 
     // Left jamb
     renderList.push({
-      zDepth: project(frameWidth / 2 - explodeOffset, height / 2, depth / 2).zDepth,
+      zDepth: project(tL / 2 - explodeOffset, height / 2, depth / 2).zDepth,
       render: () => (
         <g key="frame-left">
-          {renderCuboid(-explodeOffset, frameWidth, 0, frameWidth - explodeOffset, height - frameWidth, depth, frameFill, frameStroke)}
+          {renderCuboid(-explodeOffset, tB, 0, tL - explodeOffset, height - tT, depth, frameFill, frameStroke)}
         </g>
       )
     });
 
     // Right jamb
     renderList.push({
-      zDepth: project(width - frameWidth / 2 + explodeOffset, height / 2, depth / 2).zDepth,
+      zDepth: project(width - tR / 2 + explodeOffset, height / 2, depth / 2).zDepth,
       render: () => (
         <g key="frame-right">
-          {renderCuboid(width - frameWidth + explodeOffset, frameWidth, 0, width + explodeOffset, height - frameWidth, depth, frameFill, frameStroke)}
+          {renderCuboid(width - tR + explodeOffset, tB, 0, width + explodeOffset, height - tT, depth, frameFill, frameStroke)}
         </g>
       )
     });
 
     // Top header
     renderList.push({
-      zDepth: project(width / 2, height - frameWidth / 2 + explodeOffset, depth / 2).zDepth,
+      zDepth: project(width / 2, height - tT / 2 + explodeOffset, depth / 2).zDepth,
       render: () => (
         <g key="frame-header">
-          {renderCuboid(0, height - frameWidth + explodeOffset, 0, width, height + explodeOffset, depth, frameFill, frameStroke)}
+          {renderCuboid(0, height - tT + explodeOffset, 0, width, height + explodeOffset, depth, frameFill, frameStroke)}
         </g>
       )
     });
@@ -1511,19 +2308,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       for (let t = 1; t <= trackCount; t++) {
         const tz = (t - 0.5) * trackWidth;
         // Sill track rails
-        const sillS = project(0, frameWidth - explodeOffset, tz);
-        const sillE = project(width, frameWidth - explodeOffset, tz);
+        const sillS = project(0, tB - explodeOffset, tz);
+        const sillE = project(width, tB - explodeOffset, tz);
         renderList.push({
-          zDepth: project(width / 2, frameWidth - explodeOffset, tz).zDepth,
+          zDepth: project(width / 2, tB - explodeOffset, tz).zDepth,
           render: () => (
             <line key={`sill-track-${t}`} x1={sillS.x} y1={sillS.y} x2={sillE.x} y2={sillE.y} stroke="rgba(255,255,255,0.4)" strokeWidth={1} strokeDasharray="3, 2" />
           )
         });
         // Header track rails
-        const headS = project(0, height - frameWidth + explodeOffset, tz);
-        const headE = project(width, height - frameWidth + explodeOffset, tz);
+        const headS = project(0, height - tT + explodeOffset, tz);
+        const headE = project(width, height - tT + explodeOffset, tz);
         renderList.push({
-          zDepth: project(width / 2, height - frameWidth + explodeOffset, tz).zDepth,
+          zDepth: project(width / 2, height - tT + explodeOffset, tz).zDepth,
           render: () => (
             <line key={`head-track-${t}`} x1={headS.x} y1={headS.y} x2={headE.x} y2={headE.y} stroke="rgba(255,255,255,0.4)" strokeWidth={1} strokeDasharray="3, 2" />
           )
@@ -1611,15 +2408,15 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       const xShift = isSection ? (index - (paneWidths.length - 1) / 2) * 30 : 0;
       const yShift = isSection ? 15 : 0;
 
-      const renderX = paneX + offset + xShift;
+      const renderX = tL + paneX + offset + xShift;
       const trackWidth = 40;
       const zCenter = (trackNo - 0.5) * trackWidth + zShift;
       const panelThickness = 24;
       const z1 = zCenter - panelThickness / 2;
       const z2 = zCenter + panelThickness / 2;
 
-      const y1 = frameWidth + yShift;
-      const y2 = height - frameWidth + yShift;
+      const y1 = tB + yShift;
+      const y2 = height - tT + yShift;
       const sWidth = d.profileWidth;
 
       const gz1 = zCenter - 4;
@@ -1724,21 +2521,60 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               })()}
 
               {/* 3D Handle representation on the leading edge (Only when not section view) */}
-              {!isSection && !isFixed && index === (isInsideView ? paneWidths.length - 1 : 0) && (() => {
-                const handleX = isInsideView ? renderX + pw - 8 : renderX + 8;
-                const handleY = height / 2 - 25;
-                const handleZ = z2;
-                const handleBox = renderCuboid(handleX - 1.5, handleY, handleZ, handleX + 1.5, handleY + 50, handleZ + 4, '#94a3b8', '#475569');
+              {!isSection && (() => {
+                const handleType = conf?.handleType ?? (isFixed ? 'none' : 'd-handle');
+                if (handleType === 'none') return null;
 
-                const labelPos = project(isInsideView ? renderX + pw - 25 : renderX + 25, handleY + 60, handleZ);
+                const handleSide = conf?.handleSide ?? (isInsideView ? 'right' : 'left');
+                const hHeight = conf?.handleHeight ?? 1000;
+
+                // Calculate handle Y coordinates in 3D projection
+                const handleYCenter = y1 + (hHeight / height) * (y2 - y1);
+                // Clamp handle height to stay within panel rails
+                const safeHandleYCenter = Math.max(y1 + 40, Math.min(y2 - 40, handleYCenter));
+
+                const handleX = handleSide === 'right' ? renderX + pw - 8 : renderX + 8;
+                const handleZ = z2;
+
+                let handleGraphic: React.ReactNode = null;
+
+                if (handleType === 'd-handle') {
+                  const bracket1 = renderCuboid(handleX - 1.5, safeHandleYCenter - 25, handleZ, handleX + 1.5, safeHandleYCenter - 23, handleZ + 3, '#64748b', '#334155');
+                  const bracket2 = renderCuboid(handleX - 1.5, safeHandleYCenter + 23, handleZ, handleX + 1.5, safeHandleYCenter + 25, handleZ + 3, '#64748b', '#334155');
+                  const mainBar = renderCuboid(handleX - 2, safeHandleYCenter - 30, handleZ + 3, handleX + 2, safeHandleYCenter + 30, handleZ + 5, '#cbd5e1', '#64748b');
+                  handleGraphic = (
+                    <g>
+                      {bracket1}
+                      {bracket2}
+                      {mainBar}
+                    </g>
+                  );
+                } else if (handleType === 'recessed') {
+                  handleGraphic = renderCuboid(handleX - 3, safeHandleYCenter - 15, handleZ - 0.5, handleX + 3, safeHandleYCenter + 15, handleZ + 1, '#1e293b', '#090d16');
+                } else if (handleType === 'lever') {
+                  const escutcheon = renderCuboid(handleX - 2, safeHandleYCenter - 15, handleZ, handleX + 2, safeHandleYCenter + 15, handleZ + 2, '#cbd5e1', '#64748b');
+                  const leverXStart = handleX;
+                  const leverXEnd = handleSide === 'left' ? handleX + 18 : handleX - 18;
+                  const lever = renderCuboid(leverXStart, safeHandleYCenter - 2, handleZ + 2, leverXEnd, safeHandleYCenter + 2, handleZ + 4, '#cbd5e1', '#475569');
+                  handleGraphic = (
+                    <g>
+                      {escutcheon}
+                      {lever}
+                    </g>
+                  );
+                } else if (handleType === 'pull-lock') {
+                  handleGraphic = renderCuboid(handleX - 2, safeHandleYCenter - 6, handleZ, handleX + 2, safeHandleYCenter + 6, handleZ + 3, '#cbd5e1', '#475569');
+                }
+
+                const labelPos = project(handleSide === 'right' ? renderX + pw - 25 : renderX + 25, safeHandleYCenter + 40, handleZ);
                 return (
-                  <g>
-                    {handleBox}
+                  <g key={`handle-3d-pane-${panelId}`}>
+                    {handleGraphic}
                     {isRealistic && (
                       <g transform={`translate(${labelPos.x}, ${labelPos.y})`}>
                         <rect x={-8} y={-6} width={16} height={12} fill="#334155" stroke="rgba(255,255,255,0.3)" strokeWidth={0.5} rx={1} />
-                        <text textAnchor="middle" y={3} fill="#f1f5f9" fontSize={7} fontWeight="bold">F1</text>
-                        <text x={isInsideView ? -45 : 12} y={3} fill="#94a3b8" fontSize={7.5} fontWeight="semibold">GHH = 1014</text>
+                        <text textAnchor="middle" y={3} fill="#f1f5f9" fontSize={7} fontWeight="bold">S{panelId}</text>
+                        <text x={handleSide === 'right' ? -45 : 12} y={3} fill="#94a3b8" fontSize={7.5} fontWeight="semibold">GHH = {hHeight}</text>
                       </g>
                     )}
                   </g>
@@ -1876,6 +2712,50 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </g>
             );
           })()}
+
+          {d.blockText && (() => {
+            const blockCenter = project(width / 2, height / 2, depth / 2);
+            return (
+              <g transform={`translate(${blockCenter.x}, ${blockCenter.y})`}>
+                <rect
+                  x={-Math.max(40, d.blockText.length * 4.5)}
+                  y={-9}
+                  width={Math.max(80, d.blockText.length * 9)}
+                  height={18}
+                  rx={4}
+                  fill="rgba(15, 23, 42, 0.9)"
+                  stroke="rgba(255, 255, 255, 0.2)"
+                  strokeWidth={0.5}
+                />
+                <text textAnchor="middle" y={3} fill="#818cf8" fontSize={9.5} fontWeight="bold" fontFamily="monospace">
+                  {d.blockText}
+                </text>
+              </g>
+            );
+          })()}
+
+          {/* Visual Drilling Holes in 3D */}
+          {d.holes && d.holes.map((hole) => {
+            const projPt = project(hole.x, hole.y, depth);
+            return (
+              <g key={`hole-3d-${hole.id}`} className="pointer-events-none">
+                <circle
+                  cx={projPt.x}
+                  cy={projPt.y}
+                  r={hole.diameter / 2.5}
+                  fill="#090d16"
+                  stroke="#f59e0b"
+                  strokeWidth={0.75}
+                />
+                <circle
+                  cx={projPt.x}
+                  cy={projPt.y}
+                  r={1}
+                  fill="#f59e0b"
+                />
+              </g>
+            );
+          })}
         </g>
       </svg>
     );
@@ -1973,8 +2853,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
   // Helper to compile/initialize the reports state dynamically
   const getCompiledReport = (d: Design): CustomReport => {
+    const tL = d.thicknessLeft !== undefined ? d.thicknessLeft : d.profileWidth;
+    const tR = d.thicknessRight !== undefined ? d.thicknessRight : d.profileWidth;
+    const tT = d.thicknessTop !== undefined ? d.thicknessTop : d.profileWidth;
+    const tB = d.thicknessBottom !== undefined ? d.thicknessBottom : d.profileWidth;
+
+    const innerWidth = d.width - tL - tR;
     // Generate default quotation list
-    const paneWidths = getPaneWidths(d);
+    const paneWidths = getPaneWidths({ ...d, width: innerWidth });
     const areaSqM = (d.width / 1000) * (d.height / 1000);
     const areaSqFt = areaSqM * 10.7639;
     const rollerCost = d.tracks * 2 * 250;
@@ -2038,7 +2924,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       ...paneWidths.map((pw, i) => ({
         desc: `SLD SASH TOP AND BOTTOM ${d.depth}MM X 28MM`,
         code: 'APTS-TB-4516',
-        dim: pw - (d.profileWidth * 2) + 24,
+        dim: pw - (tL + tR) + 24,
         angle: '45° 135°',
         qty: 2,
         unit: 'Pcs',
@@ -2047,7 +2933,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       {
         desc: `SLD SASH VERTICAL ${d.depth}MM X 16MM`,
         code: 'APTS-SP-4516',
-        dim: d.height - (d.profileWidth * 2) + 24,
+        dim: d.height - (tT + tB) + 24,
         angle: '45° 135°',
         qty: paneWidths.length * 2,
         unit: 'Pcs',
@@ -2073,15 +2959,62 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       }
     ];
 
-    const hardware = [
-      {
+    // Count custom handles from panel configurations
+    const pConfigs = d.panelConfigs || [];
+    const handleCounts: Record<string, { desc: string; code: string; qty: number; posList: string[] }> = {};
+
+    pConfigs.forEach((conf) => {
+      const isFixed = conf.type === 'fixed';
+      const handleType = conf.handleType ?? (isFixed ? 'none' : 'd-handle');
+      if (handleType === 'none') return;
+
+      let name = '';
+      let code = '';
+      if (handleType === 'd-handle') {
+        name = 'SS 304 D-PULL HANDLE 300MM';
+        code = 'APHW-DH-300';
+      } else if (handleType === 'recessed') {
+        name = 'RECESSED POCKET FLUSH PULL';
+        code = 'APHW-RF-01';
+      } else if (handleType === 'lever') {
+        name = 'LEVER HANDLE WITH CYLINDER LOCK';
+        code = 'APHW-LH-02';
+      } else if (handleType === 'pull-lock') {
+        name = 'PULL LATCH LOCKSET';
+        code = 'APHW-PL-03';
+      }
+
+      if (name) {
+        const key = code;
+        if (!handleCounts[key]) {
+          handleCounts[key] = { desc: name, code: code, qty: 0, posList: [] };
+        }
+        handleCounts[key].qty += 1;
+        handleCounts[key].posList.push(`S${conf.id}`);
+      }
+    });
+
+    // If no configs or empty, default to a standard D-Handle on S1 (if not fixed-1)
+    if (Object.keys(handleCounts).length === 0 && d.preset !== 'fixed-1') {
+      handleCounts['APHW-SH-01'] = {
         desc: 'DOOR HANDLE WITH INTERLOCK PULL',
         code: 'APHW-SH-01',
-        dim: '150mm',
-        qty: d.preset === 'fixed-1' ? 0 : 1,
-        unit: 'Pcs',
-        pos: 'S1'
-      },
+        qty: 1,
+        posList: ['S1']
+      };
+    }
+
+    const dynamicHandles = Object.values(handleCounts).map(h => ({
+      desc: h.desc,
+      code: h.code,
+      dim: h.desc.includes('300MM') ? '300mm' : '-',
+      qty: h.qty,
+      unit: 'Pcs',
+      pos: h.posList.join(', ')
+    }));
+
+    const hardware = [
+      ...dynamicHandles,
       {
         desc: 'TELESCOPIC SLIDING ACCESSORIES SET',
         code: 'APHW-TLS-1+3',
@@ -2093,7 +3026,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       ...paneWidths.map((pw, i) => ({
         desc: `GASKET FOR GLASS ${d.depth}MM`,
         code: 'APHW-GASKET-PLASTIC',
-        dim: `${Math.round(((pw - d.profileWidth * 2 + 20) * 2 + (d.height - d.profileWidth * 2 + 20) * 2) / 1000)} Mtr`,
+        dim: `${Math.round(((pw - (tL + tR) + 20) * 2 + (d.height - (tT + tB) + 20) * 2) / 1000)} Mtr`,
         qty: 1,
         unit: 'Pcs',
         pos: `S${i + 1}`
@@ -2109,8 +3042,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     ];
 
     const glazing = paneWidths.map((pw, i) => {
-      const gW = pw - (d.profileWidth * 2) + 20;
-      const gH = d.height - (d.profileWidth * 2) + 20;
+      const gW = pw - (tL + tR) + 20;
+      const gH = d.height - (tT + tB) + 20;
       return {
         desc: `${d.glass}`,
         dim: `${gW} X ${gH}`,
@@ -2369,6 +3302,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       });
     };
 
+    /*
     interface PlacedGlassPane {
       label: string;
       origW: number;
@@ -2396,13 +3330,15 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       used_area: number;
       waste_area: number;
     }
+    */
 
-    const optimizeGlassSheets = (glazingList: any[], designQty: number) => {
+    /*
+    const _optimizeGlassSheets = (glazingList: any[], designQty: number) => {
       let sheet_W = 2440;
       let sheet_H = 1830;
 
       const parsedPanes: { label: string; w: number; h: number; pos: string; desc: string; qty: number }[] = [];
-      glazingList.forEach((g, idx) => {
+      glazingList.forEach((g) => {
         const dims = g.dim.split('X').map((s: string) => parseInt(s.trim()));
         const w = dims[0] || 500;
         const h = dims[1] || 1000;
@@ -2616,8 +3552,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         scrap_pct
       };
     };
+    */
 
-    const getFabricationToolsList = (designItem: Design) => [
+    const getFabricationToolsList = (_designItem: Design) => [
       {
         name: 'Double Mitre Saw Machine',
         purpose: 'Precision cutting of profile frame and sash members at 45°, 90°, and 135° angles.',
@@ -4302,6 +5239,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               {/* Vertical Toolbar Buttons */}
               <div className="flex flex-col gap-2.5 p-2 bg-slate-950 border border-slate-900 rounded-2xl">
                 <button
+                  onClick={() => setActiveEditorTab('door_type')}
+                  title="Door Type & Settings"
+                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'door_type' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                >
+                  <DoorOpen className="w-5 h-5" />
+                </button>
+                <button
                   onClick={() => setActiveEditorTab('presets')}
                   title="Layout Presets"
                   className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'presets' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
@@ -4379,6 +5324,583 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               <div className="flex-1 bg-slate-950 border border-slate-900 rounded-3xl p-5 min-h-[500px] flex flex-col justify-between">
                 <div>
 
+                  {/* TAB 0: DOOR TYPE */}
+                  {activeEditorTab === 'door_type' && (
+                    <div className="space-y-5">
+                      <div>
+                        <h3 className="font-bold text-sm text-white">Door Type & Configuration</h3>
+                        <p className="text-[11px] text-slate-500">Define the door category, operation style, profile colour, glass spec, hardware, and extra details.</p>
+                      </div>
+
+                      {/* Door Category */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-bold text-slate-500 uppercase">Door Category</label>
+                          <div className="flex gap-1.5">
+                            {editingCategoryKey && (
+                              <button
+                                onClick={() => {
+                                  setCustomDoorCategories(prev => prev.map(c =>
+                                    c.key === editingCategoryKey ? { ...c, ...editingCategoryDraft } : c
+                                  ));
+                                  setEditingCategoryKey(null);
+                                }}
+                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold bg-indigo-600 text-white rounded-md cursor-pointer hover:bg-indigo-500"
+                              >
+                                <Check className="w-3 h-3" /> Save
+                              </button>
+                            )}
+                            {!isAddingCategory && (
+                              <button
+                                onClick={() => { setIsAddingCategory(true); setEditingCategoryKey(null); setEditingCategoryDraft({ label: '', sub: '', icon: '🚪' }); }}
+                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border border-indigo-500/50 text-indigo-400 rounded-md cursor-pointer hover:bg-indigo-500/10"
+                              >
+                                <Plus className="w-3 h-3" /> Add
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Add new category form */}
+                        {isAddingCategory && (
+                          <div className="p-3 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2">
+                            <span className="text-[10px] font-bold text-indigo-400 uppercase block">New Door Category</span>
+                            <div className="grid grid-cols-5 gap-1.5">
+                              <input
+                                type="text"
+                                placeholder="Icon"
+                                value={editingCategoryDraft.icon}
+                                onChange={e => setEditingCategoryDraft(d => ({ ...d, icon: e.target.value }))}
+                                className="col-span-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 text-center"
+                                maxLength={2}
+                              />
+                              <input
+                                type="text"
+                                placeholder="Label (e.g. Pivot Door)"
+                                value={editingCategoryDraft.label}
+                                onChange={e => setEditingCategoryDraft(d => ({ ...d, label: e.target.value }))}
+                                className="col-span-4 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="Sub-description (e.g. Custom pivot spec)"
+                              value={editingCategoryDraft.sub}
+                              onChange={e => setEditingCategoryDraft(d => ({ ...d, sub: e.target.value }))}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            />
+                            <div className="flex gap-2 justify-end">
+                              <button onClick={() => setIsAddingCategory(false)} className="px-2 py-1 text-[9px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold cursor-pointer">Cancel</button>
+                              <button
+                                onClick={() => {
+                                  if (!editingCategoryDraft.label.trim()) return;
+                                  const newKey = `custom_${Date.now()}`;
+                                  setCustomDoorCategories(prev => [...prev, { key: newKey, ...editingCategoryDraft }]);
+                                  setIsAddingCategory(false);
+                                }}
+                                className="px-2 py-1 text-[9px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold cursor-pointer"
+                              >
+                                Add Category
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-2">
+                          {[
+                            { key: 'sliding_door', label: 'Sliding Door', sub: 'Panels slide on tracks', icon: '↔' },
+                            { key: 'opening_glass_door', label: 'Opening Glass Door', sub: 'Hinged / swing open', icon: '↩' },
+                            { key: 'manual_entry', label: 'Manual Entry', sub: 'Custom / free-form spec', icon: '✏' },
+                            ...customDoorCategories
+                          ].map(opt => (
+                            <div key={opt.key} className="flex gap-1.5">
+                              {editingCategoryKey === opt.key ? (
+                                /* Inline edit mode */
+                                <div className="flex-1 p-2 border border-indigo-500/40 bg-slate-900/60 rounded-xl space-y-1.5">
+                                  <div className="grid grid-cols-5 gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={editingCategoryDraft.icon}
+                                      onChange={e => setEditingCategoryDraft(d => ({ ...d, icon: e.target.value }))}
+                                      className="col-span-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 text-center"
+                                      maxLength={2}
+                                    />
+                                    <input
+                                      type="text"
+                                      value={editingCategoryDraft.label}
+                                      onChange={e => setEditingCategoryDraft(d => ({ ...d, label: e.target.value }))}
+                                      className="col-span-4 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                                    />
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={editingCategoryDraft.sub}
+                                    onChange={e => setEditingCategoryDraft(d => ({ ...d, sub: e.target.value }))}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-0.5 text-[10px] text-white focus:outline-none focus:border-indigo-500"
+                                  />
+                                  <div className="flex gap-1.5 justify-end">
+                                    <button onClick={() => setEditingCategoryKey(null)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer">Cancel</button>
+                                    <button
+                                      onClick={() => {
+                                        setCustomDoorCategories(prev => prev.map(c => c.key === opt.key ? { ...c, ...editingCategoryDraft } : c));
+                                        setEditingCategoryKey(null);
+                                      }}
+                                      className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
+                                    >Save</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() => updateProperty('doorCategory', opt.key as Design['doorCategory'])}
+                                  className={`flex-1 flex items-center gap-3 p-3 border rounded-xl text-left transition-all cursor-pointer ${editingDesign.doorCategory === opt.key
+                                      ? 'border-indigo-500 bg-indigo-500/10 text-white'
+                                      : 'border-slate-800 hover:border-slate-700 text-slate-400'
+                                    }`}
+                                >
+                                  <span className="text-lg">{opt.icon}</span>
+                                  <div className="flex-1">
+                                    <div className="text-xs font-bold">{opt.label}</div>
+                                    <div className="text-[10px] text-slate-500">{opt.sub}</div>
+                                  </div>
+                                  {editingDesign.doorCategory === opt.key && <Check className="w-4 h-4 text-indigo-400" />}
+                                </button>
+                              )}
+                              {/* Edit button for each row */}
+                              <button
+                                onClick={() => {
+                                  if (editingCategoryKey === opt.key) {
+                                    setEditingCategoryKey(null);
+                                  } else {
+                                    setEditingCategoryKey(opt.key);
+                                    setEditingCategoryDraft({ label: opt.label, sub: opt.sub, icon: opt.icon });
+                                    setIsAddingCategory(false);
+                                  }
+                                }}
+                                className="flex-shrink-0 p-2 text-slate-500 hover:text-indigo-400 hover:bg-slate-900 rounded-lg transition-all cursor-pointer"
+                                title="Edit this category"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Sliding Door sub-options */}
+                      {editingDesign.doorCategory === 'sliding_door' && (
+                        <div className="space-y-3 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Sliding Door Settings</span>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase">Slide Direction</label>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(['left', 'right', 'both'] as const).map(d => (
+                                <button
+                                  key={d}
+                                  onClick={() => updateProperty('doorOpeningDirection', d)}
+                                  className={`py-1.5 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorOpeningDirection === d
+                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                                    }`}
+                                >
+                                  {d.charAt(0).toUpperCase() + d.slice(1)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Opening Glass Door sub-options */}
+                      {editingDesign.doorCategory === 'opening_glass_door' && (
+                        <div className="space-y-3 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Opening Door Settings</span>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase">Swing Type</label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {([
+                                { v: 'single_swing', l: 'Single Swing' },
+                                { v: 'double_swing', l: 'Double Swing' },
+                                { v: 'bi_fold', l: 'Bi-Fold' },
+                                { v: 'pivot', l: 'Pivot' },
+                                { v: 'french', l: 'French Doors' },
+                              ] as const).map(opt => (
+                                <button
+                                  key={opt.v}
+                                  onClick={() => updateProperty('doorSwingType', opt.v)}
+                                  className={`py-1.5 px-2 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer text-center ${editingDesign.doorSwingType === opt.v
+                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                                    }`}
+                                >
+                                  {opt.l}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Opens</label>
+                              <div className="flex gap-1">
+                                {(['inward', 'outward'] as const).map(d => (
+                                  <button
+                                    key={d}
+                                    onClick={() => updateProperty('doorOpeningDirection', d)}
+                                    className={`flex-1 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorOpeningDirection === d
+                                        ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                        : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                                      }`}
+                                  >
+                                    {d.charAt(0).toUpperCase() + d.slice(1)}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Hinge Side</label>
+                              <div className="flex gap-1">
+                                {(['left', 'right'] as const).map(d => (
+                                  <button
+                                    key={d}
+                                    onClick={() => updateProperty('doorHandleSide', d)}
+                                    className={`flex-1 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorHandleSide === d
+                                        ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                        : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                                      }`}
+                                  >
+                                    {d.charAt(0).toUpperCase() + d.slice(1)}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Profile Colour */}
+                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Profile Colour</span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[
+                            { name: 'Charcoal', hex: '#1e293b' },
+                            { name: 'Silver', hex: '#cbd5e1' },
+                            { name: 'White', hex: '#f8fafc' },
+                            { name: 'Black', hex: '#0f172a' },
+                            { name: 'Bronze', hex: '#92400e' },
+                            { name: 'Champagne', hex: '#d4b896' },
+                            { name: 'Anthracite', hex: '#374151' },
+                            { name: 'Ivory', hex: '#fffff0' },
+                          ].map(c => (
+                            <button
+                              key={c.name}
+                              onClick={() => updateProperties({ doorProfileColor: c.hex, doorProfileColorName: c.name })}
+                              className={`flex items-center gap-1.5 px-2 py-1.5 border rounded-lg text-[9px] font-bold transition-all cursor-pointer ${editingDesign.doorProfileColorName === c.name
+                                  ? 'border-indigo-500 bg-indigo-500/10 text-white'
+                                  : 'border-slate-800 text-slate-400 hover:border-slate-700'
+                                }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-slate-600 flex-shrink-0"
+                                style={{ backgroundColor: c.hex }}
+                              />
+                              {c.name}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2 pt-1">
+                          <label className="text-[9px] text-slate-500 w-16 flex-shrink-0">Custom hex</label>
+                          <input
+                            type="color"
+                            value={editingDesign.doorProfileColor || '#1e293b'}
+                            onChange={e => updateProperties({ doorProfileColor: e.target.value, doorProfileColorName: 'Custom' })}
+                            className="w-8 h-6 rounded border border-slate-700 cursor-pointer bg-transparent"
+                          />
+                          <span className="text-[9px] text-slate-400 font-mono">{editingDesign.doorProfileColor || '#1e293b'}</span>
+                        </div>
+                      </div>
+
+                      {/* Glass Spec */}
+                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Glass Specification</span>
+                          <div className="flex gap-1.5">
+                            {!isAddingGlassSpec && (
+                              <button
+                                onClick={() => { setIsAddingGlassSpec(true); setNewGlassSpecDraft(''); }}
+                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border border-indigo-500/50 text-indigo-400 rounded-md cursor-pointer hover:bg-indigo-500/10"
+                              >
+                                <Plus className="w-3 h-3" /> Add
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Add glass spec form */}
+                        {isAddingGlassSpec && (
+                          <div className="p-2 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2">
+                            <input
+                              type="text"
+                              placeholder="e.g. 15MM CLEAR TOUGHENED"
+                              value={newGlassSpecDraft}
+                              onChange={e => setNewGlassSpecDraft(e.target.value.toUpperCase())}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono"
+                            />
+                            <div className="flex gap-2 justify-end">
+                              <button onClick={() => setIsAddingGlassSpec(false)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer">Cancel</button>
+                              <button
+                                onClick={() => {
+                                  if (!newGlassSpecDraft.trim()) return;
+                                  setCustomGlassSpecs(prev => [...prev, newGlassSpecDraft.trim()]);
+                                  updateProperty('doorGlassSpec', newGlassSpecDraft.trim());
+                                  setIsAddingGlassSpec(false);
+                                }}
+                                className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
+                              >Add Spec</button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-2">
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Glass Type / Spec</label>
+                            <select
+                              value={editingDesign.doorGlassSpec || ''}
+                              onChange={e => updateProperty('doorGlassSpec', e.target.value)}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="">— Select glass spec —</option>
+                              <option value="5MM CLEAR TOUGHENED">5MM Clear Toughened</option>
+                              <option value="6MM CLEAR TOUGHENED">6MM Clear Toughened</option>
+                              <option value="8MM CLEAR TOUGHENED">8MM Clear Toughened</option>
+                              <option value="10MM CLEAR TOUGHENED">10MM Clear Toughened</option>
+                              <option value="12MM CLEAR TOUGHENED">12MM Clear Toughened</option>
+                              <option value="5MM BLACK GLASS">5MM Black Glass</option>
+                              <option value="6MM FROSTED">6MM Frosted</option>
+                              <option value="8MM FROSTED">8MM Frosted</option>
+                              <option value="DOUBLE GLAZED 6+12+6">Double Glazed 6+12+6</option>
+                              <option value="LAMINATED 6.38MM">Laminated 6.38MM</option>
+                              {customGlassSpecs.map(s => (
+                                <option key={s} value={s}>{s}</option>
+                              ))}
+                            </select>
+
+                            {/* Edit selected spec row */}
+                            {editingDesign.doorGlassSpec && customGlassSpecs.includes(editingDesign.doorGlassSpec) && (
+                              <div className="flex gap-1.5 items-center">
+                                {editingGlassSpec === editingDesign.doorGlassSpec ? (
+                                  <>
+                                    <input
+                                      type="text"
+                                      value={editingGlassSpecDraft}
+                                      onChange={e => setEditingGlassSpecDraft(e.target.value.toUpperCase())}
+                                      className="flex-1 bg-slate-950 border border-indigo-500/50 rounded-lg px-2 py-0.5 text-[10px] text-white focus:outline-none font-mono"
+                                    />
+                                    <button
+                                      onClick={() => {
+                                        const old = editingGlassSpec;
+                                        setCustomGlassSpecs(prev => prev.map(s => s === old ? editingGlassSpecDraft : s));
+                                        if (editingDesign.doorGlassSpec === old) updateProperty('doorGlassSpec', editingGlassSpecDraft);
+                                        setEditingGlassSpec(null);
+                                      }}
+                                      className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
+                                    ><Check className="w-3 h-3" /></button>
+                                    <button onClick={() => setEditingGlassSpec(null)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer"><X className="w-3 h-3" /></button>
+                                  </>
+                                ) : (
+                                  <button
+                                    onClick={() => { setEditingGlassSpec(editingDesign.doorGlassSpec!); setEditingGlassSpecDraft(editingDesign.doorGlassSpec!); }}
+                                    className="flex items-center gap-1 px-2 py-0.5 text-[9px] border border-slate-700 text-slate-400 rounded-lg hover:border-indigo-500 hover:text-indigo-400 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" /> Edit Selected Spec
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Glass Tint / Colour</label>
+                            <div className="grid grid-cols-3 gap-1">
+                              {['Clear', 'Bronze Tint', 'Grey Tint', 'Dark Grey', 'Blue Tint', 'Green Tint'].map(tint => (
+                                <button
+                                  key={tint}
+                                  onClick={() => updateProperty('doorGlassColor', tint)}
+                                  className={`py-1 px-1.5 text-[9px] font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.doorGlassColor === tint
+                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                                    }`}
+                                >
+                                  {tint}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Hardware */}
+                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Hardware</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Handle Type</label>
+                            <select
+                              value={editingDesign.doorHandleType || 'none'}
+                              onChange={e => updateProperty('doorHandleType', e.target.value as Design['doorHandleType'])}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="none">No Handle</option>
+                              <option value="d-handle">D-Handle</option>
+                              <option value="lever">Lever Handle</option>
+                              <option value="pull-bar">Pull Bar</option>
+                              <option value="flush-pull">Flush Pull</option>
+                              <option value="knob">Knob</option>
+                              <option value="panic-bar">Panic Bar</option>
+                              <option value="manual">✏ Manual Entry</option>
+                            </select>
+                            {editingDesign.doorHandleType === 'manual' && (
+                              <input
+                                type="text"
+                                placeholder="Describe handle type..."
+                                value={editingDesign.doorHandleTypeCustom || ''}
+                                onChange={e => updateProperty('doorHandleTypeCustom', e.target.value)}
+                                className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400 mt-1"
+                              />
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Lock Type</label>
+                            <select
+                              value={editingDesign.doorLockType || 'none'}
+                              onChange={e => updateProperty('doorLockType', e.target.value as Design['doorLockType'])}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="none">No Lock</option>
+                              <option value="mortise">Mortise Lock</option>
+                              <option value="rim">Rim Lock</option>
+                              <option value="deadbolt">Deadbolt</option>
+                              <option value="magnetic">Magnetic Lock</option>
+                              <option value="smart-lock">Smart Lock</option>
+                              <option value="manual">✏ Manual Entry</option>
+                            </select>
+                            {editingDesign.doorLockType === 'manual' && (
+                              <input
+                                type="text"
+                                placeholder="Describe lock type..."
+                                value={editingDesign.doorLockTypeCustom || ''}
+                                onChange={e => updateProperty('doorLockTypeCustom', e.target.value)}
+                                className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400 mt-1"
+                              />
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Handle Height (mm)</label>
+                            <input
+                              type="number"
+                              value={editingDesign.doorHandleHeight || 900}
+                              onChange={e => updateProperty('doorHandleHeight', parseInt(e.target.value) || 900)}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Sill / Threshold</label>
+                            <select
+                              value={editingDesign.doorSillType || 'standard'}
+                              onChange={e => updateProperty('doorSillType', e.target.value as Design['doorSillType'])}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="none">None</option>
+                              <option value="standard">Standard Sill</option>
+                              <option value="low-threshold">Low Threshold</option>
+                              <option value="rebated">Rebated</option>
+                              <option value="weatherstripped">Weatherstripped</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Toggles */}
+                        <div className="flex gap-3 pt-1">
+                          <button
+                            onClick={() => updateProperty('doorWeatherSeal', !editingDesign.doorWeatherSeal)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorWeatherSeal
+                                ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
+                                : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                              }`}
+                          >
+                            {editingDesign.doorWeatherSeal ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                            Weather Seal
+                          </button>
+                          <button
+                            onClick={() => updateProperty('doorFlyScreen', !editingDesign.doorFlyScreen)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorFlyScreen
+                                ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
+                                : 'border-slate-800 text-slate-500 hover:border-slate-700'
+                              }`}
+                          >
+                            {editingDesign.doorFlyScreen ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                            Fly Screen
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Clear Opening Dimensions */}
+                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Clear Opening Size (mm)</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Clear Width</label>
+                            <input
+                              type="number"
+                              placeholder={String(editingDesign.width)}
+                              value={editingDesign.doorClearWidth || ''}
+                              onChange={e => updateProperty('doorClearWidth', parseInt(e.target.value) || undefined as any)}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[9px] font-bold text-slate-500 uppercase">Clear Height</label>
+                            <input
+                              type="number"
+                              placeholder={String(editingDesign.height)}
+                              value={editingDesign.doorClearHeight || ''}
+                              onChange={e => updateProperty('doorClearHeight', parseInt(e.target.value) || undefined as any)}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Frame Material */}
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase">Frame Material</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Aluminium 6063 T5"
+                          value={editingDesign.doorFrameMaterial || ''}
+                          onChange={e => updateProperty('doorFrameMaterial', e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+
+                      {/* Manual Entry Notes (always visible, highlighted when manual_entry selected) */}
+                      <div className={`space-y-1.5 p-3 border rounded-xl transition-all ${editingDesign.doorCategory === 'manual_entry'
+                          ? 'border-amber-500/60 bg-amber-500/5'
+                          : 'border-slate-800 bg-slate-900/40'
+                        }`}>
+                        <label className={`text-[10px] font-bold uppercase tracking-wider block ${editingDesign.doorCategory === 'manual_entry' ? 'text-amber-400' : 'text-slate-500'
+                          }`}>
+                          ✏ Manual Entry / Extra Details
+                        </label>
+                        <textarea
+                          rows={4}
+                          placeholder="Enter any additional door specifications, site-specific requirements, special finishes, custom measurements, or notes for the fabricator..."
+                          value={editingDesign.doorManualNotes || ''}
+                          onChange={e => updateProperty('doorManualNotes', e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 resize-none leading-relaxed"
+                        />
+                      </div>
+
+                    </div>
+                  )}
+
                   {/* TAB 1: PRESETS */}
                   {activeEditorTab === 'presets' && (
                     <div className="space-y-5">
@@ -4445,6 +5967,35 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               </div>
                               <span className="text-[9px] font-semibold truncate w-full">4-Pane Slider</span>
                             </button>
+                            {/* Center-Open 2 Doors + Sliders */}
+                            <button
+                              onClick={() => updateProperty('preset', 'sliding-center-open-2')}
+                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'sliding-center-open-2'
+                                  ? 'border-amber-500 bg-amber-500/5 text-white'
+                                  : 'border-slate-900 hover:border-amber-800/50 text-slate-400'
+                                }`}
+                              title="2 openable doors from center + side sliders"
+                            >
+                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80 relative overflow-hidden">
+                                {/* Slider-left */}
+                                <div className="h-6 w-1.5 border border-slate-600 bg-slate-700/20 flex-shrink-0"></div>
+                                {/* Door-left (amber, opens left) */}
+                                <div className="h-6 w-3 border border-amber-500/70 bg-amber-500/10 flex-shrink-0 relative">
+                                  <svg viewBox="0 0 12 24" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
+                                    <path d="M 12 0 A 12 24 0 0 0 0 0" fill="rgba(245,158,11,0.15)" stroke="rgba(245,158,11,0.6)" strokeWidth="1" />
+                                  </svg>
+                                </div>
+                                {/* Door-right (amber, opens right) */}
+                                <div className="h-6 w-3 border border-amber-500/70 bg-amber-500/10 flex-shrink-0 relative">
+                                  <svg viewBox="0 0 12 24" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
+                                    <path d="M 0 0 A 12 24 0 0 1 12 0" fill="rgba(245,158,11,0.15)" stroke="rgba(245,158,11,0.6)" strokeWidth="1" />
+                                  </svg>
+                                </div>
+                                {/* Slider-right */}
+                                <div className="h-6 w-1.5 border border-slate-600 bg-slate-700/20 flex-shrink-0"></div>
+                              </div>
+                              <span className="text-[9px] font-semibold truncate w-full leading-tight">Center Open 2-Door</span>
+                            </button>
                             <button
                               onClick={() => setIsAddingFrame(true)}
                               className="p-2 border border-dashed border-indigo-500 bg-indigo-500/5 text-indigo-400 hover:bg-indigo-500/10 rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer active:scale-95"
@@ -4493,6 +6044,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 <option value="sliding-2">2-Pane Slider</option>
                                 <option value="sliding-3">3-Pane Slider</option>
                                 <option value="sliding-4">4-Pane Slider</option>
+                                <option value="sliding-center-open-2">Center Open 2-Door + Sliders</option>
                                 <option value="telescopic-3">3-Pane Telescopic</option>
                                 <option value="telescopic-4">4-Pane Telescopic</option>
                               </select>
@@ -4579,7 +6131,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         {/* List of Active Design Blocks & Curve Settings */}
                         <div className="space-y-3 pt-4 border-t border-slate-900">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 text-left block">Design Blocks & Curves</span>
-                          
+
                           {/* Main Frame block settings */}
                           <div className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl space-y-2 text-left">
                             <div className="flex justify-between items-center">
@@ -4606,26 +6158,225 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 />
                               </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="space-y-1">
-                                <label className="text-[9px] text-slate-400">Thickness (mm)</label>
-                                <input
-                                  type="number"
-                                  value={editingDesign.profileWidth}
-                                  onChange={(e) => updateProperty('profileWidth', parseInt(e.target.value) || 10)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
+
+                            {/* Side Thicknesses */}
+                            <div className="space-y-1 pt-1">
+                              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Thicknesses (mm)</span>
+                              <div className="grid grid-cols-4 gap-1">
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Left</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.thicknessLeft !== undefined ? editingDesign.thicknessLeft : editingDesign.profileWidth}
+                                    onChange={(e) => updateProperty('thicknessLeft', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Right</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.thicknessRight !== undefined ? editingDesign.thicknessRight : editingDesign.profileWidth}
+                                    onChange={(e) => updateProperty('thicknessRight', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Top</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.thicknessTop !== undefined ? editingDesign.thicknessTop : editingDesign.profileWidth}
+                                    onChange={(e) => updateProperty('thicknessTop', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Bottom</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.thicknessBottom !== undefined ? editingDesign.thicknessBottom : editingDesign.profileWidth}
+                                    onChange={(e) => updateProperty('thicknessBottom', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
                               </div>
-                              <div className="space-y-1">
-                                <label className="text-[9px] text-slate-400">Arch Bend (mm)</label>
-                                <input
-                                  type="number"
-                                  value={editingDesign.bendHeight || 0}
-                                  onChange={(e) => updateProperty('bendHeight', parseInt(e.target.value) || 0)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                  placeholder="0 for flat"
-                                />
+                            </div>
+
+                            {/* Side Bends */}
+                            <div className="space-y-1 pt-1">
+                              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Curves / Bends (mm)</span>
+                              <div className="grid grid-cols-4 gap-1">
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Left</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.bendLeft || 0}
+                                    onChange={(e) => updateProperty('bendLeft', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Right</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.bendRight || 0}
+                                    onChange={(e) => updateProperty('bendRight', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Top</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.bendTop !== undefined ? editingDesign.bendTop : (editingDesign.bendHeight || 0)}
+                                    onChange={(e) => updateProperty('bendTop', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <label className="text-[8px] text-slate-500">Bottom</label>
+                                  <input
+                                    type="number"
+                                    value={editingDesign.bendBottom || 0}
+                                    onChange={(e) => updateProperty('bendBottom', parseInt(e.target.value) || 0)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                  />
+                                </div>
                               </div>
+                              <span className="text-[8px] text-slate-500 block leading-tight">+ for Outward, - for Inward curve</span>
+                            </div>
+
+                            {/* Rotation */}
+                            <div className="space-y-1 pt-1">
+                              <div className="flex justify-between items-center">
+                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider">Block Rotation (360°)</span>
+                                <span className="text-[10px] font-bold text-indigo-400">{editingDesign.rotationAngle || 0}°</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="0"
+                                max="360"
+                                value={editingDesign.rotationAngle || 0}
+                                onChange={(e) => updateProperty('rotationAngle', parseInt(e.target.value) || 0)}
+                                className="w-full accent-indigo-500 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+
+                            {/* Block Text */}
+                            <div className="space-y-1 pt-1">
+                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Block Text Annotation</label>
+                              <input
+                                type="text"
+                                placeholder="Enter text label (e.g. BALCONY)..."
+                                value={editingDesign.blockText || ''}
+                                onChange={(e) => updateProperty('blockText', e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                              />
+                            </div>
+
+                            {/* Drilling Holes Tool */}
+                            <div className="space-y-2 pt-2 border-t border-slate-800/60">
+                              <div className="flex justify-between items-center">
+                                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Drilling Holes ({editingDesign.holes?.length || 0})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const currentHoles = editingDesign.holes || [];
+                                    const newHole = {
+                                      id: `hole-${Date.now()}`,
+                                      x: 50,
+                                      y: 50,
+                                      diameter: 8,
+                                      purpose: 'custom' as const
+                                    };
+                                    updateProperty('holes', [...currentHoles, newHole]);
+                                  }}
+                                  className="text-[9px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-0.5 cursor-pointer"
+                                >
+                                  + Add Hole
+                                </button>
+                              </div>
+
+                              {editingDesign.holes && editingDesign.holes.length > 0 && (
+                                <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
+                                  {editingDesign.holes.map((hole, hIdx) => (
+                                    <div key={hole.id} className="grid grid-cols-5 gap-1 items-center bg-slate-950 p-1.5 rounded border border-slate-850">
+                                      <div className="space-y-0.5 col-span-1">
+                                        <span className="text-[7px] text-slate-500 block uppercase">X (mm)</span>
+                                        <input
+                                          type="number"
+                                          value={hole.x}
+                                          onChange={(e) => {
+                                            const updated = editingDesign.holes!.map((h, i) =>
+                                              i === hIdx ? { ...h, x: parseInt(e.target.value) || 0 } : h
+                                            );
+                                            updateProperty('holes', updated);
+                                          }}
+                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                        />
+                                      </div>
+                                      <div className="space-y-0.5 col-span-1">
+                                        <span className="text-[7px] text-slate-500 block uppercase">Y (mm)</span>
+                                        <input
+                                          type="number"
+                                          value={hole.y}
+                                          onChange={(e) => {
+                                            const updated = editingDesign.holes!.map((h, i) =>
+                                              i === hIdx ? { ...h, y: parseInt(e.target.value) || 0 } : h
+                                            );
+                                            updateProperty('holes', updated);
+                                          }}
+                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                        />
+                                      </div>
+                                      <div className="space-y-0.5 col-span-1">
+                                        <span className="text-[7px] text-slate-500 block uppercase">Dia (mm)</span>
+                                        <input
+                                          type="number"
+                                          value={hole.diameter}
+                                          onChange={(e) => {
+                                            const updated = editingDesign.holes!.map((h, i) =>
+                                              i === hIdx ? { ...h, diameter: parseInt(e.target.value) || 1 } : h
+                                            );
+                                            updateProperty('holes', updated);
+                                          }}
+                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                        />
+                                      </div>
+                                      <div className="space-y-0.5 col-span-1.5">
+                                        <span className="text-[7px] text-slate-500 block uppercase">Purpose</span>
+                                        <select
+                                          value={hole.purpose}
+                                          onChange={(e) => {
+                                            const updated = editingDesign.holes!.map((h, i) =>
+                                              i === hIdx ? { ...h, purpose: e.target.value as any } : h
+                                            );
+                                            updateProperty('holes', updated);
+                                          }}
+                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white focus:outline-none"
+                                        >
+                                          <option value="drainage">Drain</option>
+                                          <option value="assembly">Assy</option>
+                                          <option value="anchor">Anchor</option>
+                                          <option value="custom">Custom</option>
+                                        </select>
+                                      </div>
+                                      <div className="col-span-0.5 text-right mt-3">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const updated = editingDesign.holes!.filter((_, i) => i !== hIdx);
+                                            updateProperty('holes', updated);
+                                          }}
+                                          className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
+                                        >
+                                          ×
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -4649,7 +6400,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                     value={f.width}
                                     onChange={(e) => {
                                       const val = parseInt(e.target.value) || 100;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
                                         i === idx ? { ...item, width: val } : item
                                       );
                                       updateProperty('additionalFrames', updated);
@@ -4664,7 +6415,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                     value={f.height}
                                     onChange={(e) => {
                                       const val = parseInt(e.target.value) || 100;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
+                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
                                         i === idx ? { ...item, height: val } : item
                                       );
                                       updateProperty('additionalFrames', updated);
@@ -4673,38 +6424,306 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                   />
                                 </div>
                               </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="space-y-1">
-                                  <label className="text-[9px] text-slate-400">Thickness (mm)</label>
-                                  <input
-                                    type="number"
-                                    value={f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth}
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value) || 10;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
-                                        i === idx ? { ...item, frameThickness: val } : item
+
+                              {/* Sub-frame thicknesses */}
+                              <div className="space-y-1 pt-1">
+                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Thicknesses (mm)</span>
+                                <div className="grid grid-cols-4 gap-1">
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Left</label>
+                                    <input
+                                      type="number"
+                                      value={f.thicknessLeft !== undefined ? f.thicknessLeft : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, thicknessLeft: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Right</label>
+                                    <input
+                                      type="number"
+                                      value={f.thicknessRight !== undefined ? f.thicknessRight : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, thicknessRight: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Top</label>
+                                    <input
+                                      type="number"
+                                      value={f.thicknessTop !== undefined ? f.thicknessTop : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, thicknessTop: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Bottom</label>
+                                    <input
+                                      type="number"
+                                      value={f.thicknessBottom !== undefined ? f.thicknessBottom : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, thicknessBottom: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Sub-frame bends */}
+                              <div className="space-y-1 pt-1">
+                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Curves / Bends (mm)</span>
+                                <div className="grid grid-cols-4 gap-1">
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Left</label>
+                                    <input
+                                      type="number"
+                                      value={f.bendLeft || 0}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, bendLeft: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Right</label>
+                                    <input
+                                      type="number"
+                                      value={f.bendRight || 0}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, bendRight: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Top</label>
+                                    <input
+                                      type="number"
+                                      value={f.bendTop !== undefined ? f.bendTop : (f.bendHeight || 0)}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, bendTop: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                  <div className="space-y-0.5">
+                                    <label className="text-[8px] text-slate-500">Bottom</label>
+                                    <input
+                                      type="number"
+                                      value={f.bendBottom || 0}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                          i === idx ? { ...item, bendBottom: val } : item
+                                        );
+                                        updateProperty('additionalFrames', updated);
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Sub-frame rotation */}
+                              <div className="space-y-1 pt-1">
+                                <div className="flex justify-between items-center">
+                                  <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider">Block Rotation (360°)</span>
+                                  <span className="text-[10px] font-bold text-indigo-400">{f.rotationAngle || 0}°</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="0"
+                                  max="360"
+                                  value={f.rotationAngle || 0}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value) || 0;
+                                    const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                      i === idx ? { ...item, rotationAngle: val } : item
+                                    );
+                                    updateProperty('additionalFrames', updated);
+                                  }}
+                                  className="w-full accent-indigo-500 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer"
+                                />
+                              </div>
+
+                              {/* Sub-frame Block Text */}
+                              <div className="space-y-1 pt-1">
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Block Text Annotation</label>
+                                <input
+                                  type="text"
+                                  placeholder="Enter text label..."
+                                  value={f.blockText || ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                      i === idx ? { ...item, blockText: val } : item
+                                    );
+                                    updateProperty('additionalFrames', updated);
+                                  }}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
+                                />
+                              </div>
+
+                              {/* Sub-frame Drilling Holes Tool */}
+                              <div className="space-y-2 pt-2 border-t border-slate-800/60">
+                                <div className="flex justify-between items-center">
+                                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Drilling Holes ({f.holes?.length || 0})</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const currentHoles = f.holes || [];
+                                      const newHole = {
+                                        id: `hole-${Date.now()}`,
+                                        x: 50,
+                                        y: 50,
+                                        diameter: 8,
+                                        purpose: 'custom' as const
+                                      };
+                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                        i === idx ? { ...item, holes: [...currentHoles, newHole] } : item
                                       );
                                       updateProperty('additionalFrames', updated);
                                     }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                  />
+                                    className="text-[9px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    + Add Hole
+                                  </button>
                                 </div>
-                                <div className="space-y-1">
-                                  <label className="text-[9px] text-slate-400">Arch Bend (mm)</label>
-                                  <input
-                                    type="number"
-                                    value={f.bendHeight || 0}
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value) || 0;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) => 
-                                        i === idx ? { ...item, bendHeight: val } : item
-                                      );
-                                      updateProperty('additionalFrames', updated);
-                                    }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                    placeholder="0 for flat"
-                                  />
-                                </div>
+
+                                {f.holes && f.holes.length > 0 && (
+                                  <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
+                                    {f.holes.map((hole, hIdx) => (
+                                      <div key={hole.id} className="grid grid-cols-5 gap-1 items-center bg-slate-950 p-1.5 rounded border border-slate-850">
+                                        <div className="space-y-0.5 col-span-1">
+                                          <span className="text-[7px] text-slate-500 block uppercase">X (mm)</span>
+                                          <input
+                                            type="number"
+                                            value={hole.x}
+                                            onChange={(e) => {
+                                              const valX = parseInt(e.target.value) || 0;
+                                              const updatedHoles = f.holes!.map((h, i) =>
+                                                i === hIdx ? { ...h, x: valX } : h
+                                              );
+                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                                i === idx ? { ...item, holes: updatedHoles } : item
+                                              );
+                                              updateProperty('additionalFrames', updated);
+                                            }}
+                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                          />
+                                        </div>
+                                        <div className="space-y-0.5 col-span-1">
+                                          <span className="text-[7px] text-slate-500 block uppercase">Y (mm)</span>
+                                          <input
+                                            type="number"
+                                            value={hole.y}
+                                            onChange={(e) => {
+                                              const valY = parseInt(e.target.value) || 0;
+                                              const updatedHoles = f.holes!.map((h, i) =>
+                                                i === hIdx ? { ...h, y: valY } : h
+                                              );
+                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                                i === idx ? { ...item, holes: updatedHoles } : item
+                                              );
+                                              updateProperty('additionalFrames', updated);
+                                            }}
+                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                          />
+                                        </div>
+                                        <div className="space-y-0.5 col-span-1">
+                                          <span className="text-[7px] text-slate-500 block uppercase">Dia (mm)</span>
+                                          <input
+                                            type="number"
+                                            value={hole.diameter}
+                                            onChange={(e) => {
+                                              const valDia = parseInt(e.target.value) || 1;
+                                              const updatedHoles = f.holes!.map((h, i) =>
+                                                i === hIdx ? { ...h, diameter: valDia } : h
+                                              );
+                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                                i === idx ? { ...item, holes: updatedHoles } : item
+                                              );
+                                              updateProperty('additionalFrames', updated);
+                                            }}
+                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
+                                          />
+                                        </div>
+                                        <div className="space-y-0.5 col-span-1.5">
+                                          <span className="text-[7px] text-slate-500 block uppercase">Purpose</span>
+                                          <select
+                                            value={hole.purpose}
+                                            onChange={(e) => {
+                                              const valPurp = e.target.value as any;
+                                              const updatedHoles = f.holes!.map((h, i) =>
+                                                i === hIdx ? { ...h, purpose: valPurp } : h
+                                              );
+                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                                i === idx ? { ...item, holes: updatedHoles } : item
+                                              );
+                                              updateProperty('additionalFrames', updated);
+                                            }}
+                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white focus:outline-none"
+                                          >
+                                            <option value="drainage">Drain</option>
+                                            <option value="assembly">Assy</option>
+                                            <option value="anchor">Anchor</option>
+                                            <option value="custom">Custom</option>
+                                          </select>
+                                        </div>
+                                        <div className="col-span-0.5 text-right mt-3">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const updatedHoles = f.holes!.filter((_, i) => i !== hIdx);
+                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
+                                                i === idx ? { ...item, holes: updatedHoles } : item
+                                              );
+                                              updateProperty('additionalFrames', updated);
+                                            }}
+                                            className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
+                                          >
+                                            ×
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -4758,6 +6777,66 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           >
                             Window Frame
                           </button>
+                        </div>
+
+                        {/* Fabricator System Preset Selector ("Our Systems") */}
+                        <div className="space-y-2 p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-2xl">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                              <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                              <span>Our Systems Presets</span>
+                            </div>
+                            <span className="text-[9px] bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 rounded-full font-semibold">
+                              Local Fitter Engine
+                            </span>
+                          </div>
+
+                          <select
+                            value={selectedFabricatorSystem?.id || ''}
+                            onChange={(e) => {
+                              const selectedId = e.target.value;
+                              const matched = fabricatorSystems.find(s => s.id === selectedId);
+                              if (matched) {
+                                setSelectedFabricatorSystem(matched);
+                                localStorage.setItem('selected_fabricator_system_id', matched.id);
+                                // Apply system parameters to active design
+                                updateProperties({
+                                  tracks: matched.tracks,
+                                  series: matched.seriesBrand || matched.name,
+                                  preset: matched.tracks === 1 ? 'fixed-1' : matched.tracks === 2 ? 'sliding-2' : matched.tracks === 3 ? 'sliding-3' : 'sliding-4'
+                                });
+                              }
+                            }}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer font-semibold"
+                          >
+                            {fabricatorSystems.map((sys) => (
+                              <option key={sys.id} value={sys.id}>
+                                {sys.name} ({sys.tracks}T | {sys.systemType})
+                              </option>
+                            ))}
+                          </select>
+
+                          {selectedFabricatorSystem && (() => {
+                            const calc = runFabricatorSystemEngine(editingDesign.width, editingDesign.height, true, selectedFabricatorSystem);
+                            return (
+                              <div className="text-[11px] text-slate-300 bg-slate-950/80 p-2.5 rounded-xl border border-slate-900 space-y-1.5 font-mono">
+                                <div className="flex items-center justify-between text-slate-400 text-[10px]">
+                                  <span>Shutter W: <strong className="text-emerald-400">{selectedFabricatorSystem.shutterWidthFormula}</strong></span>
+                                  <span>Shutter H: <strong className="text-emerald-400">{selectedFabricatorSystem.shutterHeightFormula}</strong></span>
+                                </div>
+                                <div className="flex items-center justify-between text-slate-400 text-[10px]">
+                                  <span>Glass Constant: <strong className="text-cyan-400">{selectedFabricatorSystem.glassDeductionConstant} mm</strong></span>
+                                  <span>Hardware: <strong className="text-amber-400">{selectedFabricatorSystem.hardwareList?.length || 0} items</strong></span>
+                                </div>
+                                {calc && calc.success && (
+                                  <div className="pt-1.5 border-t border-slate-900 grid grid-cols-2 gap-1 text-[10px]">
+                                    <span className="text-slate-400">Computed Sash Cut: <strong className="text-white">{calc.shutterWidth} × {calc.shutterHeight} mm</strong></span>
+                                    <span className="text-slate-400">Computed Glass Cut: <strong className="text-cyan-300">{calc.glassWidth} × {calc.glassHeight} mm</strong></span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {/* Series Selection */}
@@ -5117,6 +7196,64 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 </div>
                               )}
                             </div>
+
+                            {/* Handle & Lock Settings */}
+                            <div className="pt-2 border-t border-slate-800/40 text-xs">
+                              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Handle & Lock Accessories</span>
+                              <div className="grid grid-cols-3 gap-2">
+                                <div className="space-y-1">
+                                  <label className="text-[8px] text-slate-500">Handle Type</label>
+                                  <select
+                                    value={panel.handleType || (panel.type === 'fixed' ? 'none' : 'd-handle')}
+                                    onChange={(e) => {
+                                      const updated = (editingDesign.panelConfigs || []).map(p =>
+                                        p.id === panel.id ? { ...p, handleType: e.target.value as any } : p
+                                      );
+                                      updateProperty('panelConfigs', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-850 rounded px-1.5 py-1 text-[10px] text-white focus:outline-none"
+                                  >
+                                    <option value="none">None</option>
+                                    <option value="d-handle">D-Pull Bar</option>
+                                    <option value="recessed">Recessed Pocket</option>
+                                    <option value="lever">Lever Handle</option>
+                                    <option value="pull-lock">Pull Latch</option>
+                                  </select>
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[8px] text-slate-500">Mount Side</label>
+                                  <select
+                                    value={panel.handleSide || 'left'}
+                                    disabled={panel.handleType === 'none' || !panel.handleType}
+                                    onChange={(e) => {
+                                      const updated = (editingDesign.panelConfigs || []).map(p =>
+                                        p.id === panel.id ? { ...p, handleSide: e.target.value as any } : p
+                                      );
+                                      updateProperty('panelConfigs', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-850 rounded px-1.5 py-1 text-[10px] text-white focus:outline-none disabled:opacity-50"
+                                  >
+                                    <option value="left">Left Side</option>
+                                    <option value="right">Right Side</option>
+                                  </select>
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[8px] text-slate-500">Height (mm)</label>
+                                  <input
+                                    type="number"
+                                    value={panel.handleHeight !== undefined ? panel.handleHeight : 1000}
+                                    disabled={panel.handleType === 'none' || !panel.handleType}
+                                    onChange={(e) => {
+                                      const updated = (editingDesign.panelConfigs || []).map(p =>
+                                        p.id === panel.id ? { ...p, handleHeight: parseInt(e.target.value) || 0 } : p
+                                      );
+                                      updateProperty('panelConfigs', updated);
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-850 rounded px-1.5 py-1 text-[10px] text-white disabled:opacity-50"
+                                  />
+                                </div>
+                              </div>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -5475,6 +7612,64 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                       }}
                                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none placeholder-slate-600 font-mono"
                                     />
+                                  </div>
+                                </div>
+
+                                {/* Handle & Lock Settings per Panel */}
+                                <div className="pt-2 border-t border-slate-800/40 text-xs">
+                                  <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block mb-1">Handle & Lock Accessories</span>
+                                  <div className="grid grid-cols-3 gap-2">
+                                    <div className="space-y-1">
+                                      <label className="text-[8px] text-slate-500">Handle Type</label>
+                                      <select
+                                        value={panel.handleType || (panel.type === 'fixed' ? 'none' : 'd-handle')}
+                                        onChange={(e) => {
+                                          const updated = (editingDesign.panelConfigs || []).map(p =>
+                                            p.id === panel.id ? { ...p, handleType: e.target.value as any } : p
+                                          );
+                                          updateProperty('panelConfigs', updated);
+                                        }}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-[10px] text-white focus:outline-none"
+                                      >
+                                        <option value="none">None</option>
+                                        <option value="d-handle">D-Pull Bar</option>
+                                        <option value="recessed">Recessed Pocket</option>
+                                        <option value="lever">Lever Handle</option>
+                                        <option value="pull-lock">Pull Latch</option>
+                                      </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label className="text-[8px] text-slate-500">Mount Side</label>
+                                      <select
+                                        value={panel.handleSide || 'left'}
+                                        disabled={panel.handleType === 'none' || !panel.handleType}
+                                        onChange={(e) => {
+                                          const updated = (editingDesign.panelConfigs || []).map(p =>
+                                            p.id === panel.id ? { ...p, handleSide: e.target.value as any } : p
+                                          );
+                                          updateProperty('panelConfigs', updated);
+                                        }}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-[10px] text-white focus:outline-none disabled:opacity-50"
+                                      >
+                                        <option value="left">Left Side</option>
+                                        <option value="right">Right Side</option>
+                                      </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                      <label className="text-[8px] text-slate-500">Height (mm)</label>
+                                      <input
+                                        type="number"
+                                        value={panel.handleHeight !== undefined ? panel.handleHeight : 1000}
+                                        disabled={panel.handleType === 'none' || !panel.handleType}
+                                        onChange={(e) => {
+                                          const updated = (editingDesign.panelConfigs || []).map(p =>
+                                            p.id === panel.id ? { ...p, handleHeight: parseInt(e.target.value) || 0 } : p
+                                          );
+                                          updateProperty('panelConfigs', updated);
+                                        }}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-[10px] text-white disabled:opacity-50"
+                                      />
+                                    </div>
                                   </div>
                                 </div>
 
@@ -5912,15 +8107,257 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   )}
                 </div>
 
+                {/* 2D CAD Annotation Toolbar */}
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && !is3DView && (
+                  <div className="px-4 py-2 border-b bg-slate-50 border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print select-none">
+                    <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 shadow-sm">
+                      {/* Select Tool */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentTool('select');
+                          setSelectedAnnotationId(null);
+                        }}
+                        className={`p-1.5 rounded transition-all cursor-pointer ${currentTool === 'select' ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+                        title="Select & Move Annotations"
+                      >
+                        <MousePointer className="w-4 h-4" />
+                      </button>
+
+                      {/* Text Tool */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentTool('text');
+                          setSelectedAnnotationId(null);
+                        }}
+                        className={`p-1.5 rounded transition-all cursor-pointer ${currentTool === 'text' ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+                        title="Add Text Annotation (T)"
+                      >
+                        <Type className="w-4 h-4" />
+                      </button>
+
+                      {/* Line Tool */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentTool('line');
+                          setSelectedAnnotationId(null);
+                        }}
+                        className={`p-1.5 rounded transition-all cursor-pointer ${currentTool === 'line' ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+                        title="Draw Straight Line"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <line x1="4" y1="20" x2="20" y2="4" />
+                        </svg>
+                      </button>
+
+                      {/* Arrow Tool */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentTool('arrow');
+                          setSelectedAnnotationId(null);
+                        }}
+                        className={`p-1.5 rounded transition-all cursor-pointer ${currentTool === 'arrow' ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+                        title="Draw Single Arrow"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                      </button>
+
+                      {/* Double Arrow Tool */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentTool('double-arrow');
+                          setSelectedAnnotationId(null);
+                        }}
+                        className={`p-1.5 rounded transition-all cursor-pointer ${currentTool === 'double-arrow' ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+                        title="Draw Double-Headed Arrow"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <line x1="6" y1="18" x2="18" y2="6" />
+                          <polygon points="6,18 10,18 6,14" fill="currentColor" stroke="none" />
+                          <polygon points="18,6 14,6 18,10" fill="currentColor" stroke="none" />
+                        </svg>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-4">
+                      {/* Font Size Selector */}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-bold text-slate-500 uppercase">Size</span>
+                        <select
+                          value={annotationFontSize}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value);
+                            setAnnotationFontSize(val);
+                            if (selectedAnnotationId && editingDesign.annotations?.texts) {
+                              const updatedTexts = editingDesign.annotations.texts.map(t =>
+                                t.id === selectedAnnotationId ? { ...t, fontSize: val } : t
+                              );
+                              updateProperties({
+                                annotations: {
+                                  ...(editingDesign.annotations || { lines: [] }),
+                                  texts: updatedTexts
+                                }
+                              });
+                            }
+                          }}
+                          className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-xs text-slate-800 font-semibold focus:outline-none"
+                        >
+                          <option value="10">10px</option>
+                          <option value="12">12px</option>
+                          <option value="14">14px</option>
+                          <option value="16">16px</option>
+                          <option value="18">18px</option>
+                          <option value="20">20px</option>
+                          <option value="24">24px</option>
+                        </select>
+                      </div>
+
+                      {/* Thickness Selector */}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-bold text-slate-500 uppercase">Thickness</span>
+                        <select
+                          value={annotationThickness}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value);
+                            setAnnotationThickness(val);
+                            if (selectedAnnotationId && editingDesign.annotations?.lines) {
+                              const updatedLines = editingDesign.annotations.lines.map(l =>
+                                l.id === selectedAnnotationId ? { ...l, thickness: val } : l
+                              );
+                              updateProperties({
+                                annotations: {
+                                  ...(editingDesign.annotations || { texts: [] }),
+                                  lines: updatedLines
+                                }
+                              });
+                            }
+                          }}
+                          className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-xs text-slate-800 font-semibold focus:outline-none"
+                        >
+                          <option value="1">1px</option>
+                          <option value="2">2px</option>
+                          <option value="3">3px</option>
+                          <option value="4">4px</option>
+                          <option value="6">6px</option>
+                          <option value="8">8px</option>
+                        </select>
+                      </div>
+
+                      {/* Color Palette Picker */}
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-bold text-slate-500 uppercase">Color</span>
+                        <div className="flex items-center gap-1">
+                          {[
+                            { name: 'Indigo', value: '#4f46e5' },
+                            { name: 'Emerald', value: '#10b981' },
+                            { name: 'Amber', value: '#f59e0b' },
+                            { name: 'Rose', value: '#ef4444' },
+                            { name: 'Black', value: '#0f172a' },
+                            { name: 'White', value: '#cbd5e1' }
+                          ].map((col) => (
+                            <button
+                              key={col.value}
+                              type="button"
+                              onClick={() => {
+                                setAnnotationColor(col.value);
+                                if (selectedAnnotationId) {
+                                  const texts = editingDesign.annotations?.texts || [];
+                                  const lines = editingDesign.annotations?.lines || [];
+                                  if (texts.some(t => t.id === selectedAnnotationId)) {
+                                    const updatedTexts = texts.map(t =>
+                                      t.id === selectedAnnotationId ? { ...t, color: col.value } : t
+                                    );
+                                    updateProperties({
+                                      annotations: {
+                                        ...(editingDesign.annotations || { lines: [] }),
+                                        texts: updatedTexts
+                                      }
+                                    });
+                                  } else if (lines.some(l => l.id === selectedAnnotationId)) {
+                                    const updatedLines = lines.map(l =>
+                                      l.id === selectedAnnotationId ? { ...l, color: col.value } : l
+                                    );
+                                    updateProperties({
+                                      annotations: {
+                                        ...(editingDesign.annotations || { texts: [] }),
+                                        lines: updatedLines
+                                      }
+                                    });
+                                  }
+                                }
+                              }}
+                              className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-all border ${annotationColor === col.value ? 'ring-2 ring-indigo-500 scale-110 border-indigo-400' : 'border-slate-300'}`}
+                              style={{ backgroundColor: col.value }}
+                              title={col.name}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Divider */}
+                      <div className="h-4 w-[1px] bg-slate-200" />
+
+                      {/* Delete Selected Button */}
+                      {selectedAnnotationId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const texts = (editingDesign.annotations?.texts || []).filter(t => t.id !== selectedAnnotationId);
+                            const lines = (editingDesign.annotations?.lines || []).filter(l => l.id !== selectedAnnotationId);
+                            updateProperties({
+                              annotations: {
+                                texts,
+                                lines
+                              }
+                            });
+                            setSelectedAnnotationId(null);
+                          }}
+                          className="px-2 py-1 bg-red-50 hover:bg-red-100 border border-red-200 hover:border-red-300 text-red-600 rounded flex items-center gap-1 text-[10px] font-bold cursor-pointer transition-all shadow-sm"
+                          title="Delete Selected Annotation"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
+
+                      {/* Clear All Button */}
+                      {((editingDesign.annotations?.texts || []).length > 0 || (editingDesign.annotations?.lines || []).length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm('Clear all custom text annotations and lines/arrows?')) {
+                              updateProperties({
+                                annotations: { texts: [], lines: [] }
+                              });
+                              setSelectedAnnotationId(null);
+                            }
+                          }}
+                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 rounded flex items-center gap-1 text-[10px] font-bold cursor-pointer transition-all shadow-sm"
+                          title="Clear All Annotations"
+                        >
+                          <Trash className="w-3.5 h-3.5" />
+                          <span>Clear All</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Central SVG canvas drawing or Report Sheet */}
                 <div
                   onMouseDown={is3DView && activeEditorTab !== 'ai_render' ? handleMouseDown : undefined}
                   onMouseMove={is3DView && activeEditorTab !== 'ai_render' ? handleMouseMove : undefined}
                   onMouseUp={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
                   onMouseLeave={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
-                  className={`flex-1 overflow-auto p-6 z-10 relative print-reset-scroll ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
-                    ? 'bg-slate-900/80 p-8'
-                    : 'flex items-center justify-center p-6'
+                  className={`flex-1 z-10 relative print-reset-scroll ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
+                    ? 'overflow-auto bg-slate-900/80 p-8'
+                    : (!is3DView && activeEditorTab !== 'ai_render')
+                      ? 'overflow-hidden'
+                      : 'overflow-auto flex items-center justify-center p-6'
                     } ${is3DView && activeEditorTab !== 'ai_render'
                       ? (isDragging ? 'cursor-grabbing select-none' : 'cursor-grab')
                       : ''
@@ -5982,7 +8419,78 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   ) : is3DView ? (
                     render3DDiagram(editingDesign)
                   ) : (
-                    renderSVGDiagram(editingDesign)
+                    (() => {
+                      return (
+                        <div className="relative w-full h-full select-text no-print">
+                          {renderSVGDiagram(editingDesign)}
+                          {editingTextId && (() => {
+                            const txtAnn = (editingDesign.annotations?.texts || []).find(t => t.id === editingTextId);
+                            if (!txtAnn) return null;
+
+                            // Coordinates are in 1000×600 space, convert to percentages
+                            const pctLeft = (txtAnn.x / 1000) * 100;
+                            const pctTop = (txtAnn.y / 600) * 100;
+
+                            return (
+                              <input
+                                autoFocus
+                                type="text"
+                                value={txtAnn.text === 'Enter text...' ? '' : txtAnn.text}
+                                placeholder="Type text..."
+                                onBlur={() => {
+                                  if (!txtAnn.text.trim() || txtAnn.text === 'Enter text...') {
+                                    const updatedTexts = (editingDesign.annotations?.texts || []).filter(t => t.id !== editingTextId);
+                                    updateProperties({
+                                      annotations: {
+                                        ...(editingDesign.annotations || { lines: [] }),
+                                        texts: updatedTexts
+                                      }
+                                    });
+                                  }
+                                  setEditingTextId(null);
+                                }}
+                                onKeyDown={(keyEvent) => {
+                                  if (keyEvent.key === 'Enter') {
+                                    keyEvent.currentTarget.blur();
+                                  }
+                                  if (keyEvent.key === 'Escape') {
+                                    setEditingTextId(null);
+                                  }
+                                }}
+                                onChange={(inputEvent) => {
+                                  const updatedTexts = (editingDesign.annotations?.texts || []).map(t =>
+                                    t.id === editingTextId ? { ...t, text: inputEvent.target.value } : t
+                                  );
+                                  updateProperties({
+                                    annotations: {
+                                      ...(editingDesign.annotations || { lines: [] }),
+                                      texts: updatedTexts
+                                    }
+                                  });
+                                }}
+                                style={{
+                                  position: 'absolute',
+                                  left: `${pctLeft}%`,
+                                  top: `${pctTop}%`,
+                                  transform: 'translate(-50%, -50%)',
+                                  fontSize: `${txtAnn.fontSize}px`,
+                                  color: txtAnn.color,
+                                  backgroundColor: 'rgba(255,255,255,0.95)',
+                                  border: '1.5px solid #6366f1',
+                                  borderRadius: '4px',
+                                  padding: '2px 8px',
+                                  zIndex: 100,
+                                  minWidth: '120px',
+                                  textAlign: 'center',
+                                  outline: 'none',
+                                  boxShadow: '0 0 0 3px rgba(99,102,241,0.2), 0 4px 12px rgba(0,0,0,0.15)'
+                                }}
+                              />
+                            );
+                          })()}
+                        </div>
+                      );
+                    })()
                   )}
                 </div>
 

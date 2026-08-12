@@ -31,3 +31,59 @@ export interface ProfileSystemSeries {
     glassHeight: string;       // e.g., "SashH - 80"
   };
 }
+
+export interface CustomSystemHardware {
+  hardwareId: string;
+  itemName: string;
+  quantityPerUnit: number;
+  unit: string;
+  pricePerUnit?: number;
+  notes?: string;
+}
+
+export interface CustomSystemProfileMapping {
+  profileCode: string;
+  profileName: string;
+  category: 'Frame' | 'Shutter' | 'Interlock' | 'Mullion' | 'Clip' | 'Adaptor' | 'Accessory';
+  customFormulaW?: string;
+  customFormulaH?: string;
+  piecesPerWindow?: number;
+}
+
+export interface FabricatorSystem {
+  id: string;
+  name: string;
+  description?: string;
+  tracks: number;
+  systemType: 'Sliding Window' | 'Sliding Door' | 'Casement Window' | 'Casement Door' | 'Fixed Glazing' | 'Mesh Combo';
+  seriesBrand?: string;
+  
+  defaultWidthMm: number;
+  defaultHeightMm: number;
+  minWidthMm?: number;
+  maxWidthMm?: number;
+  minHeightMm?: number;
+  maxHeightMm?: number;
+  applyToleranceDefault?: boolean;
+
+  shutterWidthFormula: string;
+  shutterHeightFormula: string;
+  glassWidthFormula: string;
+  glassHeightFormula: string;
+  meshWidthFormula?: string;
+  meshHeightFormula?: string;
+  outerFrameWidthFormula?: string;
+  outerFrameHeightFormula?: string;
+
+  glassDeductionConstant: number;
+  frameDeductionWidthMm?: number;
+  frameDeductionHeightMm?: number;
+
+  hardwareList: CustomSystemHardware[];
+  profileList: CustomSystemProfileMapping[];
+  
+  fitterNotes?: string;
+  created_at?: string;
+  isDefaultPreset?: boolean;
+}
+
