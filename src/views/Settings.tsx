@@ -203,7 +203,7 @@ export default function Settings() {
             <h3 className="text-sm font-semibold text-white">Active Database Connection</h3>
             <p className="text-xs text-slate-400 mt-0.5">
               {isLocalActive 
-                ? 'Running on Local SQL Database server (persistent file storage).' 
+                ? 'Running in Parallel Dual Database Mode (Turso Cloud DB + Local Offline SQLite).' 
                 : 'Running in offline sandbox mode (stored in browser local storage).'}
             </p>
           </div>
@@ -213,7 +213,7 @@ export default function Settings() {
             ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-400' 
             : 'bg-amber-500/15 border-amber-500/30 text-amber-400'
         }`}>
-          {isLocalActive ? 'Active SQL Server' : 'Sandbox (Read-Only Path)'}
+          {isLocalActive ? 'Turso Cloud + Offline' : 'Sandbox (Read-Only Path)'}
         </span>
       </div>
 

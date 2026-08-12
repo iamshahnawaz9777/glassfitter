@@ -986,6 +986,16 @@ export const db = {
       method: 'POST',
       body: JSON.stringify(data)
     });
+  },
+
+  getDbModeInfo: (): string => {
+    if (localServerActive) {
+      return 'Turso Cloud + Offline Local';
+    }
+    if (supabase) {
+      return 'Cloud Supabase';
+    }
+    return 'Offline Sandbox';
   }
 };
 

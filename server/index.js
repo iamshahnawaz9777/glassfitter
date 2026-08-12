@@ -1,6 +1,8 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { DuckDbAdapter } from './dbAdapter.js';
+import { TursoDbAdapter } from './tursoDbAdapter.js';
 import { join } from 'path';
 import fs from 'fs';
 import { exec } from 'child_process';
@@ -27,9 +29,47 @@ try {
   console.warn("Failed to read config.json, using default directory:", err);
 }
 
-let dbFile = join(dbDir, 'database.db');
-console.log(`Connecting to local SQL database file at: ${dbFile}`);
-let db = new DuckDbAdapter(dbFile);
+const dbFile = join(dbDir, 'database.db');
+console.log(`[Offline Local DB] Connecting to SQLite database file at: ${dbFile}`);
+const localDb = new DuckDbAdapter(dbFile);
+
+const tursoUrl = process.env.TURSO_DATABASE_URL || 'libsql://fitterglass-iamshahrex.aws-ap-south-1.turso.io';
+const tursoToken = process.env.TURSO_AUTH_TOKEN || '';
+console.log(`[Turso Cloud DB] Initializing Turso connection...`);
+const tursoDb = new TursoDbAdapter(tursoUrl, tursoToken);
+
+// Parallel Dual Database Adapter Wrapper
+const db = {
+  async run(sql, params = []) {
+    const promises = [localDb.run(sql, params)];
+    if (tursoDb.connected) {
+      promises.push(tursoDb.run(sql, params).catch(err => console.warn('[Turso Write Sync Warning]:', err.message)));
+    }
+    await Promise.allSettled(promises);
+  },
+  async all(sql, params = []) {
+    if (tursoDb.connected) {
+      try {
+        const rows = await tursoDb.all(sql, params);
+        if (rows && rows.length > 0) return rows;
+      } catch (err) {
+        console.warn('[Turso Query Fallback to Local DB]:', err.message);
+      }
+    }
+    return await localDb.all(sql, params);
+  },
+  async get(sql, params = []) {
+    if (tursoDb.connected) {
+      try {
+        const row = await tursoDb.get(sql, params);
+        if (row) return row;
+      } catch (err) {
+        console.warn('[Turso Get Fallback to Local DB]:', err.message);
+      }
+    }
+    return await localDb.get(sql, params);
+  }
+};
 
 // ----------------------------------------------------
 // DATABASE INITIALIZATION & SCHEMA
@@ -301,16 +341,38 @@ async function seedDatabase() {
     await db.run(`
       INSERT INTO inventory_transactions (id, hardware_id, transaction_type, quantity, fitter_or_source, notes, language_used) VALUES
       ('t-1', 'hw-1', 'IN', 100, 'Apex Supplier Inv-3921', 'Restocked premium black nylon rollers.', 'en'),
-      ('t-2', 'hw-1', 'OUT', 55, 'Shahnawaz Khan', 'Used for Jahangirabad Office Site Project.', 'en'),
-      ('t-3', 'hw-2', 'IN', 20, 'Apex Supplier Inv-3925', 'Double rollers for heavy-duty shutters.', 'en'),
-      ('t-4', 'hw-2', 'OUT', 12, 'Nadeem Khan', 'Bhopal Hospital sliding entrance shutters.', 'en')
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS fabricator_systems (
+        id VARCHAR PRIMARY KEY,
+        name VARCHAR,
+        description VARCHAR,
+        tracks INTEGER,
+        system_type VARCHAR,
+        series_brand VARCHAR,
+        json_data VARCHAR,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
     `);
 
-    console.log("Database seeded successfully.");
+    console.log("Database schema initialized successfully (Turso Cloud + Local SQLite).");
   } catch (err) {
-    console.error("Database seeding failed:", err);
+    console.error("Error initializing database schema:", err);
   }
 }
+
+app.get('/api/db-status', (req, res) => {
+  res.json({
+    turso: {
+      connected: tursoDb.connected,
+      url: tursoUrl
+    },
+    offline: {
+      connected: true,
+      file: dbFile
+    },
+    mode: tursoDb.connected ? 'Parallel Dual DB (Turso Cloud + Local SQLite)' : 'Offline Local Database Mode'
+  });
+});
 
 // Initialize on start
 initDatabase();

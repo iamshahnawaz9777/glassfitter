@@ -236,7 +236,7 @@ export default function App() {
             <div className="flex items-center gap-2 px-2 text-[11px] text-slate-400">
               <Database className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
               <span className="truncate">
-                Mode: {db.isLocalServerEnabled() ? 'Local SQL' : db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
+                Mode: {db.isLocalServerEnabled() ? 'Turso Cloud + Offline' : db.isSupabaseEnabled() ? 'Cloud Supabase' : 'Offline Sandbox'}
               </span>
             </div>
           )}
