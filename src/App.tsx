@@ -129,7 +129,7 @@ export default function App() {
   // Navigation Items
   const navItems = [
     { id: 'dashboard', label: 'Fitter Dashboard', icon: LayoutDashboard },
-    { id: 'ai-designer', label: 'AI Design Studio', icon: Ruler },
+    { id: 'ai-designer', label: 'AI Design Studio', icon: Bot },
     { id: 'assembly', label: 'Live Assembly Steps', icon: ListOrdered },
     { id: 'configurator', label: 'Template Configurator', icon: SlidersHorizontal },
     { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
@@ -421,7 +421,14 @@ export default function App() {
       case 'dashboard':
         return <Dashboard {...props} />;
       case 'ai-designer':
-        return <Designs isAppFullScreen={isDesignsFullScreen} setIsAppFullScreen={setIsDesignsFullScreen} />;
+        return (
+          <Designs
+            key="ai-design-studio"
+            isAiMode={true}
+            isAppFullScreen={isDesignsFullScreen}
+            setIsAppFullScreen={setIsDesignsFullScreen}
+          />
+        );
       case 'assembly':
         return <AssemblySteps {...props} />;
       case 'configurator':
@@ -450,7 +457,14 @@ export default function App() {
           />
         );
       case 'designs':
-        return <Designs isAppFullScreen={isDesignsFullScreen} setIsAppFullScreen={setIsDesignsFullScreen} />;
+        return (
+          <Designs
+            key="standard-designs-studio"
+            isAiMode={false}
+            isAppFullScreen={isDesignsFullScreen}
+            setIsAppFullScreen={setIsDesignsFullScreen}
+          />
+        );
       case 'glass-cut-tool':
         return <GlassCutTool />;
       case 'settings':

@@ -208,7 +208,7 @@ interface AnnotationLine {
   arrowType: 'none' | 'single' | 'double';
 }
 
-// Seed default designs
+// Seed default designs for Standard Designs Studio
 const DEFAULT_DESIGNS: Design[] = [
   {
     id: 'des-1',
@@ -262,19 +262,83 @@ const DEFAULT_DESIGNS: Design[] = [
   }
 ];
 
+// Seed default designs for AI Design Studio (Independent workspace)
+const AI_DEFAULT_DESIGNS: Design[] = [
+  {
+    id: 'ai-des-1',
+    name: 'AI Smart Sliding Concept',
+    location: 'Living Area Panoramic Patio',
+    qty: 1,
+    type: 'window',
+    preset: 'sliding-2',
+    series: 'ALUCOAT 30MM REGULAR SLIDING SERIES',
+    glass: '5 MM BLACK GLASS',
+    width: 2100,
+    height: 1800,
+    depth: 40,
+    profileWidth: 30,
+    color: '#0f172a',
+    colorName: 'Midnight Obsidian',
+    floorAperture: 900,
+    tracks: 2,
+    price: 18250.00,
+    paneWidthMode: 'auto',
+    panelConfigs: [
+      { id: 1, track: 1, type: 'fixed', direction: 'left' },
+      { id: 2, track: 2, type: 'sliding', direction: 'left' }
+    ]
+  },
+  {
+    id: 'ai-des-2',
+    name: 'AI Synchro Villa Partition',
+    location: 'Master Suite Terrace',
+    qty: 1,
+    type: 'door',
+    preset: 'telescopic-4',
+    series: 'TELESCOPIC 4516 SLIDING SYSTEM',
+    glass: '10MM CLEAR TOUGHENED',
+    width: 2400,
+    height: 2400,
+    depth: 45,
+    profileWidth: 50,
+    color: '#334155',
+    colorName: 'Titanium Slate',
+    floorAperture: 900,
+    tracks: 4,
+    price: 42100.00,
+    paneWidthMode: 'auto',
+    panelConfigs: [
+      { id: 1, track: 1, type: 'fixed', direction: 'left' },
+      { id: 2, track: 2, type: 'sliding', direction: 'left' },
+      { id: 3, track: 3, type: 'sliding', direction: 'left' },
+      { id: 4, track: 4, type: 'sliding', direction: 'left' }
+    ]
+  }
+];
+
 interface DesignsProps {
   printMode?: boolean;
   isAppFullScreen?: boolean;
   setIsAppFullScreen?: (full: boolean) => void;
+  isAiMode?: boolean;
 }
 
-export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFullScreen }: DesignsProps) {
+export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFullScreen, isAiMode = false }: DesignsProps) {
+  // Storage keys isolated per studio mode so changes in one never affect the other
+  const storageProjectsKey = isAiMode ? 'wt_ai_projects' : 'wt_projects';
+  const storageDesignsKey = isAiMode ? 'wt_ai_designs' : 'wt_designs';
+  const storageSelectedProjKey = isAiMode ? 'wt_ai_selected_project_id' : 'wt_selected_project_id';
+  const storageFabSysKey = isAiMode ? 'selected_ai_fabricator_system_id' : 'selected_fabricator_system_id';
+  const defaultProjId = isAiMode ? 'proj-ai-default' : 'proj-default';
+  const defaultProjName = isAiMode ? 'AI Studio Workspace' : 'Default Project';
+  const initialDefaultDesigns = isAiMode ? AI_DEFAULT_DESIGNS : DEFAULT_DESIGNS;
+
   const [designs, setDesigns] = useState<Design[]>([]);
   const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog'>('project');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('proj-default');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(defaultProjId);
   const [isAddingProject, setIsAddingProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('');
 
@@ -307,7 +371,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       try {
         const sysList = await db.getFabricatorSystems();
         setFabricatorSystems(sysList);
-        const storedSysId = localStorage.getItem('selected_fabricator_system_id');
+        const storedSysId = localStorage.getItem(storageFabSysKey);
         if (storedSysId) {
           const matched = sysList.find(s => s.id === storedSysId);
           if (matched) {
@@ -323,7 +387,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       }
     }
     loadFabSystems();
-  }, []);
+  }, [storageFabSysKey]);
 
   useEffect(() => {
     async function loadProfiles() {
@@ -348,7 +412,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       const designId = params.get('designId');
       const reportType = params.get('type') as any;
 
-      const saved = localStorage.getItem('wt_designs');
+      const saved = localStorage.getItem(storageDesignsKey);
       if (saved) {
         const parsed: Design[] = JSON.parse(saved);
         const matched = parsed.find(d => d.id === designId);
@@ -361,7 +425,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         }
       }
     }
-  }, [printMode]);
+  }, [printMode, storageDesignsKey]);
 
   const handleAiOptimize = async () => {
     setAiLoading(true);
@@ -866,58 +930,69 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [isEditingReport, setIsEditingReport] = useState<boolean>(false);
 
   const saveProjectsToStorage = (updatedProjects: Project[]) => {
-    localStorage.setItem('wt_projects', JSON.stringify(updatedProjects));
+    localStorage.setItem(storageProjectsKey, JSON.stringify(updatedProjects));
     setProjects(updatedProjects);
   };
 
   // Load and Seed projects and designs on mount
   useEffect(() => {
-    const savedProjects = localStorage.getItem('wt_projects');
+    const savedProjects = localStorage.getItem(storageProjectsKey);
     let projs: Project[] = [];
     if (savedProjects) {
-      projs = JSON.parse(savedProjects);
-    } else {
-      projs = [{ id: 'proj-default', name: 'Default Project', createdAt: new Date().toISOString() }];
-      localStorage.setItem('wt_projects', JSON.stringify(projs));
+      try {
+        projs = JSON.parse(savedProjects);
+      } catch {
+        projs = [];
+      }
+    }
+    if (!projs || projs.length === 0) {
+      projs = [{ id: defaultProjId, name: defaultProjName, createdAt: new Date().toISOString() }];
+      localStorage.setItem(storageProjectsKey, JSON.stringify(projs));
     }
     setProjects(projs);
 
-    const savedSelProj = localStorage.getItem('wt_selected_project_id');
+    const savedSelProj = localStorage.getItem(storageSelectedProjKey);
     if (savedSelProj && projs.some(p => p.id === savedSelProj)) {
       setSelectedProjectId(savedSelProj);
     } else if (projs.length > 0) {
       setSelectedProjectId(projs[0].id);
+      localStorage.setItem(storageSelectedProjKey, projs[0].id);
     }
 
-    const saved = localStorage.getItem('wt_designs');
+    const saved = localStorage.getItem(storageDesignsKey);
     if (saved) {
-      const parsed: Design[] = JSON.parse(saved);
-      // Auto-assign legacy designs to default project
-      const migrated = parsed.map(d => d.projectId ? d : { ...d, projectId: 'proj-default' });
-      setDesigns(migrated);
+      try {
+        const parsed: Design[] = JSON.parse(saved);
+        const migrated = parsed.map(d => d.projectId ? d : { ...d, projectId: defaultProjId });
+        setDesigns(migrated);
+      } catch {
+        const initial = initialDefaultDesigns.map(d => ({ ...d, projectId: defaultProjId }));
+        localStorage.setItem(storageDesignsKey, JSON.stringify(initial));
+        setDesigns(initial);
+      }
     } else {
-      const initial = DEFAULT_DESIGNS.map(d => ({ ...d, projectId: 'proj-default' }));
-      localStorage.setItem('wt_designs', JSON.stringify(initial));
+      const initial = initialDefaultDesigns.map(d => ({ ...d, projectId: defaultProjId }));
+      localStorage.setItem(storageDesignsKey, JSON.stringify(initial));
       setDesigns(initial);
     }
-  }, []);
+  }, [storageProjectsKey, storageDesignsKey, storageSelectedProjKey, defaultProjId, defaultProjName]);
 
   const saveDesignsToStorage = (updatedList: Design[]) => {
-    localStorage.setItem('wt_designs', JSON.stringify(updatedList));
+    localStorage.setItem(storageDesignsKey, JSON.stringify(updatedList));
     setDesigns(updatedList);
   };
 
   const handleCreateProject = () => {
     if (!newProjectName.trim()) return;
     const newProj: Project = {
-      id: `proj-${Math.random().toString(36).substr(2, 9)}`,
+      id: `proj-${isAiMode ? 'ai-' : ''}${Math.random().toString(36).substr(2, 9)}`,
       name: newProjectName.trim(),
       createdAt: new Date().toISOString()
     };
     const updated = [...projects, newProj];
     saveProjectsToStorage(updated);
     setSelectedProjectId(newProj.id);
-    localStorage.setItem('wt_selected_project_id', newProj.id);
+    localStorage.setItem(storageSelectedProjKey, newProj.id);
     setNewProjectName('');
     setIsAddingProject(false);
   };
@@ -932,14 +1007,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
       if (selectedProjectId === id && updatedProjs.length > 0) {
         setSelectedProjectId(updatedProjs[0].id);
-        localStorage.setItem('wt_selected_project_id', updatedProjs[0].id);
+        localStorage.setItem(storageSelectedProjKey, updatedProjs[0].id);
       }
     }
   };
 
   const handleSelectProject = (id: string) => {
     setSelectedProjectId(id);
-    localStorage.setItem('wt_selected_project_id', id);
+    localStorage.setItem(storageSelectedProjKey, id);
   };
 
   // Computes pane division widths based on total width and preset type
@@ -4830,10 +4905,23 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-900 pb-5">
             <div>
               <h1 className="text-2xl font-bold font-display text-white flex items-center gap-2">
-                <span>📐</span> Design Studio Workspace
+                {isAiMode ? (
+                  <>
+                    <span className="text-indigo-400">🤖</span> AI Design Studio Workspace
+                    <span className="text-[10px] bg-gradient-to-r from-indigo-500/20 to-purple-500/20 text-indigo-300 border border-indigo-500/40 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-indigo-400 animate-pulse" /> AI Studio
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>📐</span> Design Studio Workspace
+                  </>
+                )}
               </h1>
               <p className="text-slate-400 text-xs mt-1">
-                Design custom door & window aluminum profile frames, tracks, and pane subdivisions.
+                {isAiMode
+                  ? 'AI-powered architectural glass & aluminum door/window design generator, reviewer, and simulator. Separate AI workspace.'
+                  : 'Design custom door & window aluminum profile frames, tracks, and pane subdivisions.'}
               </p>
             </div>
 
@@ -6826,7 +6914,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               const matched = fabricatorSystems.find(s => s.id === selectedId);
                               if (matched) {
                                 setSelectedFabricatorSystem(matched);
-                                localStorage.setItem('selected_fabricator_system_id', matched.id);
+                                localStorage.setItem(storageFabSysKey, matched.id);
                                 // Auto-apply system parameters to the design
                                 updateProperties({
                                   tracks: matched.tracks,
