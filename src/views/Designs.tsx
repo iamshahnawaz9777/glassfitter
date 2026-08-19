@@ -455,7 +455,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'door_type' | 'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('door_type');
+  const [activeEditorTab, setActiveEditorTab] = useState<'door_type' | 'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('profile');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
@@ -5277,6 +5277,15 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
               {/* Vertical Toolbar Buttons */}
               <div className="flex flex-col gap-2.5 p-2 bg-slate-950 border border-slate-900 rounded-2xl">
+                {/* Profile Specifications — first / top */}
+                <button
+                  onClick={() => setActiveEditorTab('profile')}
+                  title="Profile Specifications"
+                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'profile' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                >
+                  <Sliders className="w-5 h-5" />
+                </button>
                 <button
                   onClick={() => setActiveEditorTab('door_type')}
                   title="Door Type & Settings"
@@ -5292,14 +5301,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     }`}
                 >
                   <LayoutGrid className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={() => setActiveEditorTab('profile')}
-                  title="Profile dimensions"
-                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'profile' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
-                    }`}
-                >
-                  <Sliders className="w-5 h-5" />
                 </button>
                 <button
                   onClick={() => setActiveEditorTab('panels')}
@@ -6772,31 +6773,24 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </div>
                   )}
 
-                  {/* TAB 2: PROFILE DIMENSIONS */}
+                  {/* TAB 2: PROFILE SPECIFICATIONS — driven by selected fabricator system */}
                   {activeEditorTab === 'profile' && (
                     <div className="space-y-4">
+                      {/* Header row */}
                       <div className="flex items-center justify-between">
                         <div>
                           <h3 className="font-bold text-sm text-white">Profile Specifications</h3>
-                          <p className="text-[11px] text-slate-500">Edit size in mm or feet.</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">Linked to the active fabricator system.</p>
                         </div>
-
-                        {/* Size Unit Selector (Feet / MM) */}
                         <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
                           <button
                             onClick={() => setSizeUnit('mm')}
-                            className={`px-2 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${sizeUnit === 'mm' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                              }`}
-                          >
-                            MM
-                          </button>
+                            className={`px-2 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${sizeUnit === 'mm' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                          >MM</button>
                           <button
                             onClick={() => setSizeUnit('ft')}
-                            className={`px-2 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${sizeUnit === 'ft' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                              }`}
-                          >
-                            Feet
-                          </button>
+                            className={`px-2 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${sizeUnit === 'ft' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                          >Feet</button>
                         </div>
                       </div>
 
@@ -6805,29 +6799,23 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <div className="flex gap-2">
                           <button
                             onClick={() => updateProperty('type', 'door')}
-                            className={`flex-1 py-1.5 text-[10px] uppercase font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.type === 'door' ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                              }`}
-                          >
-                            Door Frame
-                          </button>
+                            className={`flex-1 py-1.5 text-[10px] uppercase font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.type === 'door' ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400' : 'border-slate-900 hover:border-slate-800 text-slate-400'}`}
+                          >Door Frame</button>
                           <button
                             onClick={() => updateProperty('type', 'window')}
-                            className={`flex-1 py-1.5 text-[10px] uppercase font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.type === 'window' ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                              }`}
-                          >
-                            Window Frame
-                          </button>
+                            className={`flex-1 py-1.5 text-[10px] uppercase font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.type === 'window' ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400' : 'border-slate-900 hover:border-slate-800 text-slate-400'}`}
+                          >Window Frame</button>
                         </div>
 
-                        {/* Fabricator System Preset Selector ("Our Systems") */}
+                        {/* ── Fabricator System Selector ── */}
                         <div className="space-y-2 p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-2xl">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-300 uppercase tracking-wider">
                               <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                              <span>Our Systems Presets</span>
+                              <span>Active Fabricator System</span>
                             </div>
                             <span className="text-[9px] bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 px-2 py-0.5 rounded-full font-semibold">
-                              Local Fitter Engine
+                              Auto-Linked
                             </span>
                           </div>
 
@@ -6839,7 +6827,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               if (matched) {
                                 setSelectedFabricatorSystem(matched);
                                 localStorage.setItem('selected_fabricator_system_id', matched.id);
-                                // Apply system parameters to active design
+                                // Auto-apply system parameters to the design
                                 updateProperties({
                                   tracks: matched.tracks,
                                   series: matched.seriesBrand || matched.name,
@@ -6856,6 +6844,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                             ))}
                           </select>
 
+                          {/* Computed output preview */}
                           {selectedFabricatorSystem && (() => {
                             const calc = runFabricatorSystemEngine(editingDesign.width, editingDesign.height, true, selectedFabricatorSystem);
                             return (
@@ -6870,8 +6859,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 </div>
                                 {calc && calc.success && (
                                   <div className="pt-1.5 border-t border-slate-900 grid grid-cols-2 gap-1 text-[10px]">
-                                    <span className="text-slate-400">Computed Sash Cut: <strong className="text-white">{calc.shutterWidth} × {calc.shutterHeight} mm</strong></span>
-                                    <span className="text-slate-400">Computed Glass Cut: <strong className="text-cyan-300">{calc.glassWidth} × {calc.glassHeight} mm</strong></span>
+                                    <span className="text-slate-400">Computed Sash: <strong className="text-white">{calc.shutterWidth} × {calc.shutterHeight} mm</strong></span>
+                                    <span className="text-slate-400">Computed Glass: <strong className="text-cyan-300">{calc.glassWidth} × {calc.glassHeight} mm</strong></span>
                                   </div>
                                 )}
                               </div>
@@ -6879,190 +6868,135 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           })()}
                         </div>
 
-                        {/* Series Selection */}
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">System Series</label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const currentList = editingDesign.seriesList || [editingDesign.series || "ALUCOAT 30MM REGULAR SLIDING SERIES"];
-                                const updatedList = [...currentList, "ALUCOAT 30MM REGULAR SLIDING SERIES"];
-                                updateProperty('seriesList', updatedList);
-                                updateProperty('series', updatedList.filter(Boolean).join(', '));
-                              }}
-                              className="text-[9px] font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-0.5 cursor-pointer bg-slate-900 px-2 py-1 border border-slate-800 rounded-lg hover:border-slate-700 active:scale-95 transition-all"
-                            >
-                              <Plus className="w-2.5 h-2.5" /> Add New Line
-                            </button>
-                          </div>
-
-                          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                            {(editingDesign.seriesList || [editingDesign.series || "ALUCOAT 30MM REGULAR SLIDING SERIES"]).map((item, index, arr) => {
-                              const standardOptions = [
-                                "ALUCOAT 30MM REGULAR SLIDING SERIES",
-                                "TELESCOPIC 4516 SLIDING SYSTEM",
-                                "SLIMLINE 25MM DUAL SLIDING FRAME",
-                                "THERMO-INSULATED HEAVY DUTY FRAME"
-                              ];
-                              const isCustom = !standardOptions.includes(item);
-
-                              return (
-                                <div key={index} className="flex gap-2 items-center">
-                                  <div className="flex-1">
-                                    {!isCustom ? (
-                                      <select
-                                        value={item}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          const updatedList = [...arr];
-                                          if (val === 'custom') {
-                                            updatedList[index] = ""; // Custom entry mode
-                                          } else {
-                                            updatedList[index] = val;
-                                          }
-                                          updateProperty('seriesList', updatedList);
-                                          updateProperty('series', updatedList.filter(Boolean).join(', '));
-                                        }}
-                                        className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                                      >
-                                        <option value="ALUCOAT 30MM REGULAR SLIDING SERIES">Alucoat 30mm Regular sliding</option>
-                                        <option value="TELESCOPIC 4516 SLIDING SYSTEM">Telescopic 4516 system</option>
-                                        <option value="SLIMLINE 25MM DUAL SLIDING FRAME">Slimline 25mm sliding</option>
-                                        <option value="THERMO-INSULATED HEAVY DUTY FRAME">Thermo-Insulated Heavy frame</option>
-                                        <option value="custom">✍️ Manual / Custom Entry...</option>
-                                      </select>
-                                    ) : (
-                                      <div className="relative flex items-center">
-                                        <input
-                                          type="text"
-                                          value={item}
-                                          onChange={(e) => {
-                                            const updatedList = [...arr];
-                                            updatedList[index] = e.target.value;
-                                            updateProperty('seriesList', updatedList);
-                                            updateProperty('series', updatedList.filter(Boolean).join(', '));
-                                          }}
-                                          placeholder="Enter manual system series..."
-                                          className="w-full bg-slate-900 border border-slate-850 rounded-xl pl-3 pr-12 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-medium"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const updatedList = [...arr];
-                                            updatedList[index] = "ALUCOAT 30MM REGULAR SLIDING SERIES";
-                                            updateProperty('seriesList', updatedList);
-                                            updateProperty('series', updatedList.filter(Boolean).join(', '));
-                                          }}
-                                          title="Switch to Dropdown"
-                                          className="absolute right-2 text-[10px] text-slate-400 hover:text-white cursor-pointer bg-slate-950 hover:bg-slate-900 px-1.5 py-0.5 border border-slate-750 rounded font-semibold active:scale-95 transition-all"
-                                        >
-                                          List
-                                        </button>
-                                      </div>
-                                    )}
+                        {/* ── System Profile List (read-only from system) ── */}
+                        {selectedFabricatorSystem && selectedFabricatorSystem.profileList && selectedFabricatorSystem.profileList.length > 0 && (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-1.5">
+                              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                System Profiles ({selectedFabricatorSystem.profileList.length})
+                              </span>
+                              <span className="text-[9px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded-full border border-slate-700 ml-auto">From System</span>
+                            </div>
+                            <div className="space-y-1.5 max-h-[200px] overflow-y-auto pr-1">
+                              {selectedFabricatorSystem.profileList.map((prof, idx) => (
+                                <div key={idx} className="flex items-center gap-2 p-2 bg-slate-900/60 border border-slate-800 rounded-xl">
+                                  <div className="w-6 h-6 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center flex-shrink-0">
+                                    <span className="text-[9px] font-black text-indigo-400">{idx + 1}</span>
                                   </div>
-
-                                  {arr.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const updatedList = arr.filter((_, idx) => idx !== index);
-                                        updateProperty('seriesList', updatedList);
-                                        updateProperty('series', updatedList.filter(Boolean).join(', '));
-                                      }}
-                                      className="text-red-400 hover:text-red-300 p-2 bg-slate-900/50 border border-slate-850 hover:border-red-900/50 rounded-lg cursor-pointer transition-colors"
-                                      title="Remove Line"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-[11px] font-semibold text-white truncate">{prof.profileName || prof.profileCode}</div>
+                                    <div className="text-[9px] text-slate-500 font-mono flex items-center gap-2">
+                                      <span className="text-indigo-400">{prof.profileCode}</span>
+                                      <span className="capitalize text-slate-500">{prof.category}</span>
+                                      {prof.piecesPerWindow && <span className="text-amber-400">×{prof.piecesPerWindow} pcs</span>}
+                                    </div>
+                                  </div>
+                                  <span className="text-[8px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 rounded-full font-bold flex-shrink-0">Auto</span>
                                 </div>
-                              );
-                            })}
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* ── Dimensions (locked to system / wall opening) ── */}
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Wall Opening Dimensions</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Width ({sizeUnit})</label>
+                              <input
+                                type="number"
+                                step={sizeUnit === 'mm' ? '10' : '0.05'}
+                                value={sizeUnit === 'mm' ? editingDesign.width : parseFloat((editingDesign.width / 304.8).toFixed(2))}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  if (!isNaN(val)) updateProperty('width', sizeUnit === 'mm' ? Math.round(val) : Math.round(val * 304.8));
+                                }}
+                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Height ({sizeUnit})</label>
+                              <input
+                                type="number"
+                                step={sizeUnit === 'mm' ? '10' : '0.05'}
+                                value={sizeUnit === 'mm' ? editingDesign.height : parseFloat((editingDesign.height / 304.8).toFixed(2))}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  if (!isNaN(val)) updateProperty('height', sizeUnit === 'mm' ? Math.round(val) : Math.round(val * 304.8));
+                                }}
+                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
                           </div>
                         </div>
 
-                        {/* Dimensions Fields */}
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">
-                              Total Width ({sizeUnit})
-                            </label>
-                            <input
-                              type="number"
-                              step={sizeUnit === 'mm' ? '10' : '0.05'}
-                              value={sizeUnit === 'mm' ? editingDesign.width : parseFloat((editingDesign.width / 304.8).toFixed(2))}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value);
-                                if (!isNaN(val)) {
-                                  updateProperty('width', sizeUnit === 'mm' ? Math.round(val) : Math.round(val * 304.8));
-                                }
-                              }}
-                              className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">
-                              Total Height ({sizeUnit})
-                            </label>
-                            <input
-                              type="number"
-                              step={sizeUnit === 'mm' ? '10' : '0.05'}
-                              value={sizeUnit === 'mm' ? editingDesign.height : parseFloat((editingDesign.height / 304.8).toFixed(2))}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value);
-                                if (!isNaN(val)) {
-                                  updateProperty('height', sizeUnit === 'mm' ? Math.round(val) : Math.round(val * 304.8));
-                                }
-                              }}
-                              className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">Profile Breadth (mm)</label>
-                            <input
-                              type="number"
-                              value={editingDesign.depth}
-                              onChange={(e) => updateProperty('depth', parseInt(e.target.value) || 40)}
-                              className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">Profile Face Width (mm)</label>
-                            <input
-                              type="number"
-                              value={editingDesign.profileWidth}
-                              onChange={(e) => updateProperty('profileWidth', parseInt(e.target.value) || 30)}
-                              className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Tracks */}
+                        {/* ── Tracks (locked from system) ── */}
                         <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase">Number of Tracks</label>
+                          <div className="flex items-center gap-2">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase">Tracks</label>
+                            {selectedFabricatorSystem && (
+                              <span className="text-[9px] bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 px-1.5 py-0.5 rounded-full font-semibold">
+                                Locked from system
+                              </span>
+                            )}
+                          </div>
                           <div className="flex gap-2">
                             {[1, 2, 3, 4].map((t) => (
                               <button
                                 key={t}
-                                onClick={() => updateProperty('tracks', t)}
-                                className={`flex-1 py-1.5 text-xs font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.tracks === t ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                  }`}
+                                disabled={!!selectedFabricatorSystem}
+                                onClick={() => !selectedFabricatorSystem && updateProperty('tracks', t)}
+                                className={`flex-1 py-1.5 text-xs font-bold border rounded-lg transition-all ${
+                                  editingDesign.tracks === t
+                                    ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
+                                    : 'border-slate-900 text-slate-600'
+                                } ${selectedFabricatorSystem ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:border-slate-800'}`}
                               >
                                 {t} Track{t > 1 ? 's' : ''}
                               </button>
                             ))}
                           </div>
                         </div>
+
+                        {/* ── Cosmetic/Visual overrides (always editable) ── */}
+                        <div className="pt-2 border-t border-slate-900 space-y-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Visual Overrides</span>
+                            <span className="text-[9px] text-slate-500 ml-auto">Cosmetic only</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Profile Breadth (mm)</label>
+                              <input
+                                type="number"
+                                value={editingDesign.depth}
+                                onChange={(e) => updateProperty('depth', parseInt(e.target.value) || 40)}
+                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase">Face Width (mm)</label>
+                              <input
+                                type="number"
+                                value={editingDesign.profileWidth}
+                                onChange={(e) => updateProperty('profileWidth', parseInt(e.target.value) || 30)}
+                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
                       </div>
                     </div>
                   )}
 
+
                   {/* TAB: PANEL & TRACKS CONTROLS */}
+
                   {activeEditorTab === 'panels' && (
                     <div className="space-y-5">
                       <div>
