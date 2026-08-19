@@ -11,6 +11,7 @@ import { GlassCutTool } from './views/GlassCutTool';
 import { SystemsView } from './views/Systems';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
+import { GlobalAiFitterDrawer } from './components/GlobalAiFitterDrawer';
 import { 
   LayoutDashboard, 
   ListOrdered, 
@@ -30,7 +31,8 @@ import {
   Scissors,
   ChevronLeft,
   ChevronRight,
-  Layers
+  Layers,
+  Bot
 } from 'lucide-react';
 
 interface User {
@@ -43,6 +45,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [isGlobalAiDrawerOpen, setIsGlobalAiDrawerOpen] = useState<boolean>(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('theme') as 'light' | 'dark') || 'dark';
   });
@@ -241,6 +244,25 @@ export default function App() {
             </div>
           )}
 
+          {/* Universal AI FITTER Shell Button */}
+          <button
+            onClick={() => setIsGlobalAiDrawerOpen(true)}
+            className={`w-full flex items-center bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-bold text-xs transition-all active:scale-95 cursor-pointer shadow-lg ${
+              isSidebarShrunk ? 'justify-center p-3 rounded-xl' : 'justify-between px-4 py-2.5 rounded-xl'
+            }`}
+            title="Open Universal AI Fitter Assistant"
+          >
+            <div className="flex items-center gap-2 shrink-0">
+              <Bot className="w-4 h-4 text-indigo-400 animate-pulse" />
+              {!isSidebarShrunk && <span>✦ AI FITTER</span>}
+            </div>
+            {!isSidebarShrunk && (
+              <span className="text-[9px] bg-indigo-500/30 text-indigo-200 px-1.5 py-0.5 rounded font-mono">
+                PRD
+              </span>
+            )}
+          </button>
+
           {/* Theme Changer */}
           <button
             onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
@@ -293,12 +315,20 @@ export default function App() {
               </span>
             </div>
 
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95 transition-all"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsGlobalAiDrawerOpen(true)}
+                className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+              >
+                <Bot className="w-3.5 h-3.5" /> ✦ AI
+              </button>
+              <button
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 active:scale-95 transition-all"
+              >
+                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
           </header>
 
           {/* Mobile Menu Dropdown */}
@@ -407,6 +437,15 @@ export default function App() {
               // Store active system choice in localStorage for Designs Studio
               localStorage.setItem('selected_fabricator_system_id', sys.id);
               setActiveTab('designs');
+            }}
+            onSelectSystemForDashboard={(sys) => {
+              // Store active system choice & export timestamp in localStorage for Fitter Dashboard
+              localStorage.setItem('selected_fabricator_system_id', sys.id);
+              localStorage.setItem('system_export_timestamp', Date.now().toString());
+              if (sys.defaultWidthMm) setWidth(sys.defaultWidthMm);
+              if (sys.defaultHeightMm) setHeight(sys.defaultHeightMm);
+              if (sys.applyToleranceDefault !== undefined) setApplyTolerance(sys.applyToleranceDefault);
+              setActiveTab('dashboard');
             }}
           />
         );

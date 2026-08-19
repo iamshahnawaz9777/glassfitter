@@ -29,9 +29,9 @@ try {
   console.warn("Failed to read config.json, using default directory:", err);
 }
 
-const dbFile = join(dbDir, 'database.db');
+let dbFile = join(dbDir, 'database.db');
 console.log(`[Offline Local DB] Connecting to SQLite database file at: ${dbFile}`);
-const localDb = new DuckDbAdapter(dbFile);
+let localDb = new DuckDbAdapter(dbFile);
 
 const tursoUrl = process.env.TURSO_DATABASE_URL || 'libsql://fitterglass-iamshahrex.aws-ap-south-1.turso.io';
 const tursoToken = process.env.TURSO_AUTH_TOKEN || '';
@@ -68,6 +68,11 @@ const db = {
       }
     }
     return await localDb.get(sql, params);
+  },
+  close() {
+    if (localDb && typeof localDb.close === 'function') {
+      localDb.close();
+    }
   }
 };
 
@@ -340,7 +345,8 @@ async function seedDatabase() {
     // Transactions
     await db.run(`
       INSERT INTO inventory_transactions (id, hardware_id, transaction_type, quantity, fitter_or_source, notes, language_used) VALUES
-      ('t-1', 'hw-1', 'IN', 100, 'Apex Supplier Inv-3921', 'Restocked premium black nylon rollers.', 'en'),
+      ('t-1', 'hw-1', 'IN', 100, 'Apex Supplier Inv-3921', 'Restocked premium black nylon rollers.', 'en')
+    `);
     await db.run(`
       CREATE TABLE IF NOT EXISTS fabricator_systems (
         id VARCHAR PRIMARY KEY,
@@ -643,10 +649,10 @@ app.post('/api/settings', async (req, res) => {
       }
 
       // Safely close connection before switching file handles
-      db.close();
+      localDb.close();
 
       // Open new connection
-      db = new DuckDbAdapter(newPath);
+      localDb = new DuckDbAdapter(newPath);
       dbFile = newPath;
       dbDir = resolvedDir;
 
@@ -685,13 +691,13 @@ app.post('/api/database/import', express.raw({ type: '*/*', limit: '50mb' }), as
     console.log(`Replacing database file at ${dbFile} with uploaded backup.`);
     
     // Close the file handle
-    db.close();
+    localDb.close();
 
     // Write file directly
     fs.writeFileSync(dbFile, req.body);
 
     // Reconnect
-    db = new DuckDbAdapter(dbFile);
+    localDb = new DuckDbAdapter(dbFile);
 
     // Re-verify schemas
     await initDatabase();
@@ -750,32 +756,264 @@ app.post('/api/profiles', async (req, res) => {
 });
 
 // ----------------------------------------------------
-// AI FEEDBACK & LEARNING LOG API
+// FABRICATOR SYSTEMS API
 // ----------------------------------------------------
 
-// POST log calculation feedback for AI continuous learning
-app.post('/api/ai/learn-feedback', async (req, res) => {
+const DEFAULT_SERVER_FABRICATOR_SYSTEMS = [
+  {
+    id: 'sys-bhopal-3t',
+    name: 'Bhopal Heavy 3-Track Sliding Window System',
+    description: 'Local Bhopal 65mm face heavy sliding system with 2 glass shutters + 1 stainless steel mesh shutter.',
+    tracks: 3,
+    systemType: 'Mesh Combo',
+    seriesBrand: 'Glassology Bhopal (65mm)',
+    defaultWidthMm: 1800,
+    defaultHeightMm: 1200,
+    minWidthMm: 900,
+    maxWidthMm: 3600,
+    minHeightMm: 600,
+    maxHeightMm: 2400,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W - 14) / 3',
+    shutterHeightFormula: 'H - 75',
+    glassWidthFormula: 'ShutterW - 106',
+    glassHeightFormula: 'ShutterH - 106',
+    meshWidthFormula: 'ShutterW - 14',
+    meshHeightFormula: 'ShutterH - 14',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 106,
+    frameDeductionWidthMm: 14,
+    frameDeductionHeightMm: 75,
+    hardwareList: [
+      { hardwareId: 'hw-1', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 45, notes: '2 per shutter' },
+      { hardwareId: 'hw-touch-lock', itemName: 'Touch Lock / Concealed Latch', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 120, notes: 'For sashes' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Wool Pile Weather Strip (6.5mm)', quantityPerUnit: 18, unit: 'meters', pricePerUnit: 15, notes: 'Acoustic & dust sealing' },
+      { hardwareId: 'hw-gasket', itemName: 'EPDM Glass Rubber Gasket', quantityPerUnit: 14, unit: 'meters', pricePerUnit: 20, notes: 'Around 5mm/8mm glass' },
+      { hardwareId: 'hw-5', itemName: 'Heavy Corner L-Cleats', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 18, notes: 'Frame & Sash joinery' },
+      { hardwareId: 'hw-screws', itemName: 'Self-Tapping Zinc Screws (38mm)', quantityPerUnit: 48, unit: 'pcs', pricePerUnit: 2, notes: 'Assembly fasteners' }
+    ],
+    profileList: [
+      { profileCode: 'BH-3T-01', profileName: '3-Track Outer Frame (65mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'BH-3T-02', profileName: 'Heavy Sash Rail (Shutter)', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'BH-3T-03', profileName: 'Interlock Profile', category: 'Interlock', piecesPerWindow: 4 },
+      { profileCode: 'BH-3T-04', profileName: 'Mesh Sash Profile', category: 'Shutter', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Deduct 10mm site clearance cushion before cutting outer frame. Ensure interlock wool pile is fitted before sash installation.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-nakoda-27mm-2t',
+    name: 'Nakoda 27mm Series 2-Track Sliding System',
+    description: 'Standard 27mm slim sliding window system with 2 glass shutters for standard residential apertures.',
+    tracks: 2,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Nakoda 27mm',
+    defaultWidthMm: 1500,
+    defaultHeightMm: 1200,
+    minWidthMm: 800,
+    maxWidthMm: 2400,
+    minHeightMm: 600,
+    maxHeightMm: 1800,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W - 10) / 2',
+    shutterHeightFormula: 'H - 60',
+    glassWidthFormula: 'ShutterW - 90',
+    glassHeightFormula: 'ShutterH - 90',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 90,
+    frameDeductionWidthMm: 10,
+    frameDeductionHeightMm: 60,
+    hardwareList: [
+      { hardwareId: 'hw-1', itemName: 'Standard Steel Bearing Roller', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 35, notes: '2 per shutter' },
+      { hardwareId: 'hw-flush-handle', itemName: 'Flush D-Handle Lock', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 95, notes: 'Keyed or non-keyed' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Standard Grey Wool Pile', quantityPerUnit: 12, unit: 'meters', pricePerUnit: 12, notes: 'Perimeter seal' },
+      { hardwareId: 'hw-gasket', itemName: 'Rubber Weather Strip', quantityPerUnit: 10, unit: 'meters', pricePerUnit: 18, notes: 'Glazing seal' },
+      { hardwareId: 'hw-5', itemName: 'L-Key Corner Joints', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 14, notes: 'Outer & Sash corners' }
+    ],
+    profileList: [
+      { profileCode: 'NK-27-01', profileName: '2 Track Outer Frame (50mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'NK-27-02', profileName: '27mm Shutter Profile', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'NK-27-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Fasten corner joint with L-Key hex wrench. Use anti-lift block on top rail to prevent sash detachment.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-premium-3t-door',
+    name: 'Premium 3-Track Heavy Sliding Door System',
+    description: 'Heavy duty architectural sliding door system for balconies, patios, and shopfronts.',
+    tracks: 3,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Architectural Heavy (90mm Depth)',
+    defaultWidthMm: 2700,
+    defaultHeightMm: 2100,
+    minWidthMm: 1500,
+    maxWidthMm: 4800,
+    minHeightMm: 1800,
+    maxHeightMm: 3000,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 30) / 3',
+    shutterHeightFormula: 'H - 85',
+    glassWidthFormula: 'ShutterW - 120',
+    glassHeightFormula: 'ShutterH - 120',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 120,
+    frameDeductionWidthMm: -30,
+    frameDeductionHeightMm: 85,
+    hardwareList: [
+      { hardwareId: 'hw-2', itemName: 'Heavy-Duty Double Tandem Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 180, notes: 'Supports 120kg per sash' },
+      { hardwareId: 'hw-multipoint', itemName: 'Multi-Point Gear Mortise Lock Handle', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 450, notes: 'High security locking' },
+      { hardwareId: 'hw-heavy-pile', itemName: 'Dense High-Fins Wool Seal', quantityPerUnit: 24, unit: 'meters', pricePerUnit: 22, notes: 'Wind & rain barrier' },
+      { hardwareId: 'hw-epdm', itemName: 'EPDM Heavy Gasket', quantityPerUnit: 20, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 10-12mm toughened' },
+      { hardwareId: 'hw-cleats', itemName: 'Heavy Cast Aluminum Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 35, notes: 'Heavy structural joints' }
+    ],
+    profileList: [
+      { profileCode: 'HD-90-01', profileName: 'Heavy 3-Track Sub-Frame', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'HD-90-02', profileName: 'Door Sash Rail (Wide Stile)', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'HD-90-03', profileName: 'Reinforced Interlock', category: 'Interlock', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Use 10mm or 12mm Toughened Glass. Level threshold track with spirit level before anchoring into floor slab.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-fixed-glazing-slim',
+    name: 'Slimline Fixed Glazing System (Facade / Partition)',
+    description: 'Minimalist 1-Track fixed window and interior glass partition frame for modern aesthetic.',
+    tracks: 1,
+    systemType: 'Fixed Glazing',
+    seriesBrand: 'Slimline Fixed',
+    defaultWidthMm: 1200,
+    defaultHeightMm: 1500,
+    minWidthMm: 400,
+    maxWidthMm: 2400,
+    minHeightMm: 400,
+    maxHeightMm: 3000,
+    applyToleranceDefault: true,
+    shutterWidthFormula: 'W - 20',
+    shutterHeightFormula: 'H - 20',
+    glassWidthFormula: 'W - 45',
+    glassHeightFormula: 'H - 45',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 45,
+    frameDeductionWidthMm: 20,
+    frameDeductionHeightMm: 20,
+    hardwareList: [
+      { hardwareId: 'hw-silicone', itemName: 'Structural Neutral Weather Silicone Tube', quantityPerUnit: 2, unit: 'tubes', pricePerUnit: 260, notes: 'Perimeter glass bonding' },
+      { hardwareId: 'hw-setting-block', itemName: 'Neoprene Setting Blocks', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 8, notes: 'Bottom glass support' },
+      { hardwareId: 'hw-fastener', itemName: 'Frame Expansion Anchor Screws', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 15, notes: 'Wall mounting' }
+    ],
+    profileList: [
+      { profileCode: 'FX-20-01', profileName: 'Fixed Channel Outer Frame', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'FX-20-02', profileName: 'Snap-in Bead Profile', category: 'Clip', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Insert setting blocks at 100mm from glass corners. Apply continuous silicone bead before clipping snap bead.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-4516',
+    name: 'TELESCOPIC 4516 SLIDING SYSTEM',
+    description: '4-Track Telescopic heavy sliding door system with 1 fixed shutter + 3 moving shutters (994mm x 2870mm sash reference).',
+    tracks: 4,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Nakoda / Custom 4516',
+    defaultWidthMm: 4381,
+    defaultHeightMm: 2946,
+    minWidthMm: 2000,
+    maxWidthMm: 6000,
+    minHeightMm: 1800,
+    maxHeightMm: 3600,
+    applyToleranceDefault: false,
+    shutterWidthFormula: '(W - 405) / 4',
+    shutterHeightFormula: 'H - 76',
+    glassWidthFormula: 'ShutterW - 4',
+    glassHeightFormula: 'ShutterH - 4',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 4,
+    frameDeductionWidthMm: 405,
+    frameDeductionHeightMm: 76,
+    hardwareList: [
+      { hardwareId: 'hw-nylon-roller', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 85, notes: '2 per moving panel (3 moving panels x 2 = 6 pcs)' },
+      { hardwareId: 'hw-d-pull', itemName: 'D-Pull Handle Lock Set', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 250, notes: 'For moving shutters S2, S3, S4' },
+      { hardwareId: 'hw-telescopic-connector', itemName: 'Telescopic Guide & Catch Connector', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 180, notes: 'Inter-shutter sequential pull' },
+      { hardwareId: 'hw-epdm-gasket', itemName: 'EPDM Rubber Glass Gasket', quantityPerUnit: 32, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 8mm toughened' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Interlock Wool Pile Weather Strip', quantityPerUnit: 28, unit: 'meters', pricePerUnit: 18, notes: 'Between tracks & interlocks' },
+      { hardwareId: 'hw-corner-cleat', itemName: 'Corner Joint Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 30, notes: '4 sashes x 4 corners = 16 pcs' },
+      { hardwareId: 'hw-anti-lift', itemName: 'Anti-Lift Safety Block', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 20, notes: 'Top track sash retainers' }
+    ],
+    profileList: [
+      { profileCode: 'APTS-T1', profileName: 'Outer Track 4-Track Base', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'APTS-TB-4516', profileName: 'Sash Top / Bottom Rail', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'APTS-SP-4516', profileName: 'Sash Vertical Style', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'APTS-1411', profileName: 'Telescopic Interlock Profile', category: 'Interlock', piecesPerWindow: 6 },
+      { profileCode: 'APTS-TC-T1', profileName: 'Track Concealer / Cover', category: 'Clip', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Site Opening: 4381mm x 2946mm. Track 1 = Fixed Panel, Tracks 2,3,4 = Moving Right. Verified physical test sash height = 2870mm, sash widths = 994mm.',
+    isDefaultPreset: true
+  }
+];
+
+// GET fabricator systems
+app.get('/api/fabricator-systems', async (req, res) => {
   try {
-    const { profileId, inputWidth, inputHeight, adjustedFormula, userCorrection } = req.body;
-    const logId = makeId('aifb');
-
-    await db.run(
-      "INSERT INTO ai_feedback_logs (id, profile_id, input_width, input_height, adjusted_formula, user_correction) VALUES (?, ?, ?, ?, ?, ?)",
-      [logId, profileId || null, inputWidth || 0, inputHeight || 0, adjustedFormula || '', userCorrection || '']
-    );
-
-    res.json({ success: true, id: logId });
+    const rows = await db.all("SELECT json_data FROM fabricator_systems ORDER BY name");
+    if (!rows || rows.length === 0) {
+      for (const sys of DEFAULT_SERVER_FABRICATOR_SYSTEMS) {
+        await db.run(
+          "INSERT INTO fabricator_systems (id, name, description, tracks, system_type, series_brand, json_data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [sys.id, sys.name, sys.description || '', sys.tracks, sys.systemType, sys.seriesBrand || '', JSON.stringify(sys)]
+        );
+      }
+      return res.json(DEFAULT_SERVER_FABRICATOR_SYSTEMS);
+    }
+    const systems = rows.map(r => JSON.parse(r.json_data));
+    res.json(systems);
   } catch (err) {
-    console.error("Failed to log AI feedback:", err);
+    console.error("Failed to fetch fabricator systems:", err);
     res.status(500).json({ error: err.message });
   }
 });
 
-// GET list AI feedback logs
-app.get('/api/ai/learn-feedback', async (req, res) => {
+// POST save/update fabricator system
+app.post('/api/fabricator-systems', async (req, res) => {
   try {
-    const logs = await db.all("SELECT * FROM ai_feedback_logs ORDER BY created_at DESC LIMIT 50");
-    res.json(logs);
+    const system = req.body;
+    if (!system || !system.id || !system.name) {
+      return res.status(400).json({ error: "Invalid fabricator system data format." });
+    }
+
+    const jsonStr = JSON.stringify(system);
+    const existing = await db.all("SELECT id FROM fabricator_systems WHERE id = ?", [system.id]);
+
+    if (existing && existing.length > 0) {
+      await db.run(
+        "UPDATE fabricator_systems SET name = ?, description = ?, tracks = ?, system_type = ?, series_brand = ?, json_data = ? WHERE id = ?",
+        [system.name, system.description || '', system.tracks, system.systemType, system.seriesBrand || '', jsonStr, system.id]
+      );
+    } else {
+      await db.run(
+        "INSERT INTO fabricator_systems (id, name, description, tracks, system_type, series_brand, json_data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [system.id, system.name, system.description || '', system.tracks, system.systemType, system.seriesBrand || '', jsonStr]
+      );
+    }
+
+    res.json(system);
+  } catch (err) {
+    console.error("Failed to save fabricator system:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE fabricator system
+app.delete('/api/fabricator-systems/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    await db.run("DELETE FROM fabricator_systems WHERE id = ?", [id]);
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -865,13 +1103,13 @@ app.post('/api/database/backups/restore', async (req, res) => {
     }
     
     // Close active connection
-    db.close();
+    localDb.close();
     
     // Overwrite current database with backup
     fs.copyFileSync(backupPath, dbFile);
     
     // Reconnect
-    db = new DuckDbAdapter(dbFile);
+    localDb = new DuckDbAdapter(dbFile);
     
     // Re-verify schema
     await initDatabase();

@@ -4,9 +4,12 @@ import type { ProfileSystemSeries, FabricatorSystem } from '../types/profile';
 import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 import { db } from '../database/db';
 import { askGlassAI } from '../utils/aiService';
-import { runFabricatorSystemEngine } from '../utils/calculationEngine';
+import { runFabricatorSystemEngine, runHybridFabricationEngine } from '../utils/calculationEngine';
+import { CalculationTraceModal } from '../components/CalculationTraceModal';
+import type { CalculationTrace } from '../types/hybridEngineTypes';
 import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
 import { GlassCutTool } from './GlassCutTool';
+import { AiFitterReviewer } from '../components/AiFitterReviewer';
 import {
   Plus,
   Search,
@@ -46,7 +49,11 @@ import {
   Type,
   ArrowUpRight,
   Trash,
-  DoorOpen
+  DoorOpen,
+  Bot,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck
 } from 'lucide-react';
 
 interface Hole {
@@ -170,6 +177,15 @@ interface Design {
   doorWeatherSeal?: boolean;
   doorFlyScreen?: boolean;
   doorManualNotes?: string;         // free-form extra details
+  customHardware?: CustomHardwareItem[]; // Manually added hardware items list
+}
+
+export interface CustomHardwareItem {
+  id: string;
+  name: string;
+  type: string;
+  qty: number;
+  notes?: string;
 }
 
 interface AnnotationText {
@@ -269,9 +285,22 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [glassTabMode, setGlassTabMode] = useState<'global' | 'panel'>('global');
 
-  // Fabricator Systems State
+  // Fabricator Systems & Calculation Trace State
   const [fabricatorSystems, setFabricatorSystems] = useState<FabricatorSystem[]>([]);
   const [selectedFabricatorSystem, setSelectedFabricatorSystem] = useState<FabricatorSystem | null>(null);
+  const [traceModalOpen, setTraceModalOpen] = useState<boolean>(false);
+  const [activeTrace, setActiveTrace] = useState<CalculationTrace | null>(null);
+
+  // Manual Hardware Input State
+  const [isAddingHardware, setIsAddingHardware] = useState<boolean>(false);
+  const [newHwName, setNewHwName] = useState<string>('');
+  const [newHwType, setNewHwType] = useState<string>('Roller');
+  const [newHwQty, setNewHwQty] = useState<number>(2);
+  const [newHwNotes, setNewHwNotes] = useState<string>('');
+
+  // AI Fitter Reviewer State
+  const [aiReviewSubTab, setAiReviewSubTab] = useState<'reviewer' | 'visualizer'>('reviewer');
+  const [aiSuggestionStatuses, setAiSuggestionStatuses] = useState<Record<string, 'ACCEPTED' | 'DISMISSED'>>({});
 
   useEffect(() => {
     async function loadFabSystems() {
@@ -5074,10 +5103,10 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </div>
 
                     {/* Card Footer Actions */}
-                    <div className="grid grid-cols-3 border-t border-slate-900">
+                    <div className="grid grid-cols-4 border-t border-slate-900 text-[10px]">
                       <button
                         onClick={() => handleEditDesign(d)}
-                        className="py-3 text-[10px] font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1"
+                        className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
                         title="Edit Design Layout"
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Edit
@@ -5087,14 +5116,24 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           handleEditDesign(d);
                           setActiveEditorTab('glass_opt');
                         }}
-                        className="py-3 text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1"
+                        className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
                         title="Optimize Glass Cutting"
                       >
-                        <Scissors className="w-3.5 h-3.5" /> Glass Cut
+                        <Scissors className="w-3.5 h-3.5" /> Cut
+                      </button>
+                      <button
+                        onClick={() => {
+                          handleEditDesign(d);
+                          setActiveEditorTab('ai_render');
+                        }}
+                        className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                        title="AI Fitter Reviewer"
+                      >
+                        <Bot className="w-3.5 h-3.5" /> AI Review
                       </button>
                       <button
                         onClick={(e) => handleDeleteDesign(d.id, e)}
-                        className="py-3 text-[10px] font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1"
+                        className="py-3 font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1 cursor-pointer"
                         title="Delete Design"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Delete
@@ -5294,13 +5333,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 >
                   <Settings className="w-5 h-5" />
                 </button>
+                {/* TAB: AI FITTER REVIEWER & AUDIT */}
                 <button
                   onClick={() => setActiveEditorTab('ai_render')}
-                  title="AI Room Visualizer"
+                  title="AI Fitter Reviewer"
                   className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'ai_render' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
                     }`}
                 >
-                  <Sparkles className="w-5 h-5 text-yellow-400" />
+                  <Bot className="w-5 h-5 text-indigo-400" />
                 </button>
                 <button
                   onClick={() => setActiveEditorTab('glass_opt')}
@@ -7778,13 +7818,211 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
                   {/* TAB 5: HARDWARE */}
                   {activeEditorTab === 'hardware' && (
-                    <div className="space-y-4">
-                      <div>
-                        <h3 className="font-bold text-sm text-white">Hardware Details</h3>
-                        <p className="text-[11px] text-slate-500">Adjust handles position and floor level distance.</p>
+                    <div className="space-y-5">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h3 className="font-bold text-sm text-white">Hardware Details & Specifications</h3>
+                          <p className="text-[11px] text-slate-500">Adjust handles position, floor clearance, and add hardware items manually.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingHardware(!isAddingHardware)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer active:scale-95"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{isAddingHardware ? 'Close Form' : 'Add Hardware'}</span>
+                        </button>
                       </div>
 
-                      <div className="space-y-3.5">
+                      {/* Add Hardware Form */}
+                      {isAddingHardware && (
+                        <div className="p-4 bg-slate-900/90 border border-indigo-500/40 rounded-2xl space-y-3 animate-in fade-in duration-150">
+                          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                            <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
+                              <Plus className="w-3.5 h-3.5" /> Add Hardware Item Manually
+                            </span>
+                            <span className="text-[9px] text-slate-400 font-mono">Design Specific</span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase">Item Name</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Heavy Duty Double Steel Roller"
+                                value={newHwName}
+                                onChange={(e) => setNewHwName(e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-medium"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase">Hardware Type</label>
+                              <select
+                                value={newHwType}
+                                onChange={(e) => setNewHwType(e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-medium"
+                              >
+                                <option value="Roller">Roller / Bearing Wheel</option>
+                                <option value="Handle">Handle / Pull Bar</option>
+                                <option value="Lock">Lock / Latch Cylinder</option>
+                                <option value="Gasket">Glass Rubber Gasket</option>
+                                <option value="Stripping">Wool Pile Weather Strip</option>
+                                <option value="Cleat">Corner Joint Cleat</option>
+                                <option value="Fastener">Anchor Screw / Fastener</option>
+                                <option value="Guide">Track Guide / Anti-Lift Block</option>
+                                <option value="Other">Custom Hardware</option>
+                              </select>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase">Quantity Required</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={newHwQty}
+                                onChange={(e) => setNewHwQty(parseInt(e.target.value) || 1)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-bold"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase">Notes / Specification</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. 50kg capacity, Black anodized finish"
+                                value={newHwNotes}
+                                onChange={(e) => setNewHwNotes(e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2 justify-end pt-2 border-t border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => setIsAddingHardware(false)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 rounded-xl cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!newHwName.trim()) {
+                                  alert("Please enter hardware item name");
+                                  return;
+                                }
+                                const newItem: CustomHardwareItem = {
+                                  id: `hw-manual-${Date.now()}`,
+                                  name: newHwName.trim(),
+                                  type: newHwType,
+                                  qty: newHwQty,
+                                  notes: newHwNotes.trim() || undefined
+                                };
+                                const existingList = editingDesign.customHardware || [];
+                                updateProperty('customHardware', [...existingList, newItem]);
+                                setNewHwName('');
+                                setNewHwNotes('');
+                                setNewHwQty(2);
+                                setIsAddingHardware(false);
+                              }}
+                              className="px-4 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl cursor-pointer shadow-md"
+                            >
+                              Add to Hardware List
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Custom Added Hardware List Section */}
+                      <div className="space-y-2">
+                        <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block">
+                          Manually Added Hardware Items ({(editingDesign.customHardware || []).length})
+                        </span>
+
+                        {(editingDesign.customHardware || []).length === 0 ? (
+                          <div className="p-4 bg-slate-950/40 border border-dashed border-slate-900 rounded-2xl text-center text-xs text-slate-500">
+                            No manual hardware items added yet. Click <strong>"+ Add Hardware"</strong> above to add custom hardware items.
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                            {(editingDesign.customHardware || []).map((item) => (
+                              <div key={item.id} className="p-3 bg-slate-950 border border-slate-850 rounded-xl flex items-center justify-between gap-3 text-xs">
+                                <div className="space-y-0.5 min-w-0">
+                                  <div className="font-bold text-white truncate flex items-center gap-2">
+                                    <span>{item.name}</span>
+                                    <span className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 uppercase font-mono">
+                                      {item.type}
+                                    </span>
+                                  </div>
+                                  {item.notes && <p className="text-[10px] text-slate-400 truncate">{item.notes}</p>}
+                                </div>
+
+                                <div className="flex items-center gap-3 flex-shrink-0">
+                                  <div className="flex items-center gap-1.5 bg-slate-900 px-2 py-1 rounded-lg border border-slate-800">
+                                    <span className="text-[10px] text-slate-500 uppercase font-bold">Qty:</span>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      value={item.qty}
+                                      onChange={(e) => {
+                                        const newQty = parseInt(e.target.value) || 1;
+                                        const updated = (editingDesign.customHardware || []).map(h =>
+                                          h.id === item.id ? { ...h, qty: newQty } : h
+                                        );
+                                        updateProperty('customHardware', updated);
+                                      }}
+                                      className="w-12 bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 text-xs text-white text-center font-bold"
+                                    />
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = (editingDesign.customHardware || []).filter(h => h.id !== item.id);
+                                      updateProperty('customHardware', updated);
+                                    }}
+                                    className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-900 rounded-lg transition-all cursor-pointer"
+                                    title="Remove hardware item"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* System Preset Hardware Overview */}
+                      {selectedFabricatorSystem && selectedFabricatorSystem.hardwareList && selectedFabricatorSystem.hardwareList.length > 0 && (
+                        <div className="space-y-2 pt-3 border-t border-slate-900">
+                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                            System Preset Auto-Calculated Hardware ({selectedFabricatorSystem.hardwareList.length})
+                          </span>
+                          <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1 text-xs">
+                            {selectedFabricatorSystem.hardwareList.map((hw, idx) => (
+                              <div key={hw.hardwareId || idx} className="p-2.5 bg-slate-900/40 border border-slate-900 rounded-xl flex items-center justify-between text-slate-300">
+                                <div>
+                                  <span className="font-semibold text-white">{hw.itemName}</span>
+                                  {hw.notes && <p className="text-[10px] text-slate-500">{hw.notes}</p>}
+                                </div>
+                                <span className="font-mono text-indigo-400 font-bold bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
+                                  {hw.quantityPerUnit} {hw.unit}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Aperture & Handle Controls */}
+                      <div className="space-y-3.5 pt-3 border-t border-slate-900">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                          Floor Clearance & Handle Position
+                        </span>
+
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold text-slate-500 uppercase">Floor Aperture Distance (mm)</label>
                           <div className="flex items-center gap-3">
@@ -7806,14 +8044,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <input
                             type="number"
                             defaultValue={1014}
-                            className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                            className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono"
                           />
                         </div>
 
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold text-slate-500 uppercase">Lock Position Badge</label>
                           <select
-                            className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                            className="w-full bg-slate-900 border border-slate-850 rounded-xl px-3 py-2 text-xs text-white focus:outline-none font-mono"
                           >
                             <option value="F1">F1 (Bottom Right)</option>
                             <option value="F2">F2 (Center Edge)</option>
@@ -7824,184 +8062,32 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </div>
                   )}
 
-                  {/* TAB: AI ROOM VISUALIZER */}
+                  {/* TAB: AI FITTER REVIEWER & AUDIT SUMMARY SIDEBAR */}
                   {activeEditorTab === 'ai_render' && (
-                    <div className="space-y-4">
-                      <div>
-                        <h3 className="font-bold text-sm text-white">AI Room Visualizer</h3>
-                        <p className="text-[11px] text-slate-500">
-                          Create a photorealistic image showing how this custom window/door will look inside a real room context.
-                        </p>
-                      </div>
-
-                      <div className="space-y-3 pt-2 border-t border-slate-900">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-bold text-indigo-400 uppercase">AI Image Prompt</label>
-                          <button
-                            type="button"
-                            onClick={() => setAiPrompt(buildAutoPrompt(editingDesign))}
-                            className="px-2 py-0.5 bg-slate-900 border border-slate-800 text-slate-300 hover:text-white rounded text-[9px] font-bold cursor-pointer transition-all active:scale-95 flex items-center gap-1 shadow-sm font-sans"
-                            title="Auto-fill prompt using design properties and dimensions"
-                          >
-                            <span>🤖</span> Auto Prompt
-                          </button>
+                    <div className="p-4 bg-[#030712] border border-slate-900 rounded-3xl space-y-4 font-sans">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2.5 bg-indigo-600/10 border border-indigo-500/30 rounded-2xl text-indigo-400">
+                          <Bot className="w-6 h-6 animate-pulse" />
                         </div>
-                        <textarea
-                          value={aiPrompt}
-                          onChange={(e) => setAiPrompt(e.target.value)}
-                          placeholder="Type custom interior style, background details, lighting..."
-                          rows={4}
-                          className="w-full bg-slate-950 border border-slate-900 rounded-xl px-3 py-2 text-[11px] text-slate-200 placeholder-slate-650 focus:outline-none focus:border-indigo-500 resize-none font-sans leading-relaxed"
-                        />
+                        <div>
+                          <h3 className="text-sm font-bold text-white font-display">AI Fitter Reviewer</h3>
+                          <p className="text-[10px] text-slate-500 font-mono">Automated System Audit &amp; AI Engine</p>
+                        </div>
                       </div>
 
-                      {/* Reference Image Guidance */}
-                      <div className="space-y-2 pt-2 border-t border-slate-900">
-                        <label className="text-[10px] font-bold text-indigo-400 uppercase block">Reference Image Guidance (Optional)</label>
-                        {aiReferenceImage ? (
-                          <div className="flex items-center gap-3 p-3 bg-slate-950/60 border border-slate-900 rounded-xl relative group">
-                            {aiReferenceImage === 'cad_render_reference' ? (
-                              <div className="w-10 h-10 rounded-lg bg-indigo-950/50 border border-indigo-900/60 flex flex-col items-center justify-center text-indigo-400 font-mono text-[9px] font-bold">
-                                <span>📐</span>
-                                <span>CAD</span>
-                              </div>
-                            ) : (
-                              <img
-                                src={aiReferenceImage}
-                                alt="Reference"
-                                className="w-10 h-10 rounded-lg object-cover border border-slate-800"
-                              />
-                            )}
-                            <div className="flex-1 min-w-0">
-                              <p className="text-[10px] font-semibold text-slate-300 truncate font-sans">
-                                {aiReferenceImage === 'cad_render_reference' ? 'CAD Layout Blueprint' : 'Custom Image Reference'}
-                              </p>
-                              <p className="text-[9px] text-slate-500 font-sans">Guided style template</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setAiReferenceImage(null)}
-                              className="text-[9px] font-bold text-slate-500 hover:text-red-400 bg-slate-905 border border-slate-800 hover:border-red-950/20 px-2 py-1 rounded transition-all cursor-pointer font-sans"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-2 gap-2">
-                            {/* File Upload Zone */}
-                            <div className="border border-dashed border-slate-850 hover:border-indigo-500/50 rounded-xl p-2.5 transition-all duration-200 text-center relative group bg-slate-950/20 hover:bg-slate-900/10 cursor-pointer flex flex-col justify-center min-h-[56px]">
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) {
-                                    const reader = new FileReader();
-                                    reader.onload = () => {
-                                      setAiReferenceImage(reader.result as string);
-                                    };
-                                    reader.readAsDataURL(file);
-                                  }
-                                }}
-                                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                              />
-                              <div className="space-y-1 pointer-events-none">
-                                <div className="text-[10px] font-bold text-slate-300 flex items-center justify-center gap-1 font-sans">
-                                  <Image className="w-3 h-3 text-slate-550 group-hover:text-indigo-400 transition-colors" />
-                                  <span>Upload Ref</span>
-                                </div>
-                                <span className="text-[8px] text-slate-500 block font-sans">Realistic gate/door image</span>
-                              </div>
-                            </div>
-
-                            {/* Use CAD Template */}
-                            <button
-                              type="button"
-                              onClick={() => setAiReferenceImage('cad_render_reference')}
-                              className="border border-dashed border-slate-850 hover:border-indigo-500/50 rounded-xl p-2.5 transition-all duration-200 text-center bg-slate-950/20 hover:bg-slate-900/10 cursor-pointer flex flex-col justify-center min-h-[56px] text-left"
-                            >
-                              <div className="space-y-1 pointer-events-none mx-auto">
-                                <div className="text-[10px] font-bold text-slate-300 flex items-center justify-center gap-1 font-sans">
-                                  <span>📐</span>
-                                  <span>Use CAD Model</span>
-                                </div>
-                                <span className="text-[8px] text-slate-500 block font-sans font-sans">Match exact panel lines</span>
-                              </div>
-                            </button>
-                          </div>
-                        )}
+                      <div className="p-3 bg-slate-950 rounded-2xl border border-slate-900 space-y-2 text-xs">
+                        <span className="text-[10px] font-bold text-indigo-400 uppercase font-mono block">Active Design Spec</span>
+                        <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-300">
+                          <div>Dimensions: <strong className="text-white">{editingDesign.width}×{editingDesign.height}mm</strong></div>
+                          <div>Tracks: <strong className="text-white">{editingDesign.tracks} Track</strong></div>
+                          <div>Glass: <strong className="text-white">{editingDesign.glass || '5mm Float'}</strong></div>
+                          <div>Series: <strong className="text-white">{selectedFabricatorSystem?.name || 'Nakoda B-50'}</strong></div>
+                        </div>
                       </div>
 
-                      <div className="space-y-4">
-                        {aiRenderImage ? (
-                          <div className="space-y-3">
-                            <div className="border border-slate-800 rounded-2xl overflow-hidden bg-slate-950/80 relative group shadow-lg">
-                              <img
-                                src={aiRenderImage}
-                                alt="AI Generation"
-                                className="w-full h-auto object-contain max-h-[300px]"
-                              />
-                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                                <a
-                                  href={aiRenderImage}
-                                  download={`design-${editingDesign.name || 'render'}.jpg`}
-                                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-lg shadow cursor-pointer transition-all"
-                                >
-                                  Download Image
-                                </a>
-                                <button
-                                  onClick={() => setAiRenderImage(null)}
-                                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg shadow cursor-pointer transition-all"
-                                >
-                                  Reset
-                                </button>
-                              </div>
-                            </div>
-                            <button
-                              onClick={handleGenerateAiImage}
-                              disabled={aiRenderLoading}
-                              className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium text-xs rounded-xl shadow-lg transition-all cursor-pointer"
-                            >
-                              <Sparkles className="w-4 h-4 text-indigo-200 animate-pulse" />
-                              {aiRenderLoading ? 'Regenerating Visual...' : '🎨 Regenerate Room View'}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="p-4 bg-slate-900/40 border border-slate-850 rounded-2xl text-center space-y-4">
-                            <div className="w-10 h-10 rounded-2xl bg-indigo-600/10 border border-indigo-500/25 flex items-center justify-center mx-auto">
-                              <Sparkles className="w-5 h-5 text-indigo-400" />
-                            </div>
-                            <div className="space-y-1">
-                              <span className="text-xs font-bold text-slate-300 block">Ready to Visualize</span>
-                              <span className="text-[9px] text-slate-500 block">AI will generate a photorealistic interior view with furniture, lighting, and the exact frame color/glass setup.</span>
-                            </div>
-                            <button
-                              onClick={handleGenerateAiImage}
-                              disabled={aiRenderLoading}
-                              className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium text-xs rounded-xl shadow-lg transition-all cursor-pointer"
-                            >
-                              {aiRenderLoading ? (
-                                <span className="flex items-center gap-2">
-                                  <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
-                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                                  </svg>
-                                  Generating View...
-                                </span>
-                              ) : (
-                                <>
-                                  <Sparkles className="w-4 h-4 text-indigo-200" />
-                                  <span>🎨 Generate AI Interior View</span>
-                                </>
-                              )}
-                            </button>
-                            {aiRenderError && (
-                              <p className="text-[10px] text-red-400 bg-red-950/20 border border-red-900/40 p-2.5 rounded-lg">
-                                ⚠️ {aiRenderError}
-                              </p>
-                            )}
-                          </div>
-                        )}
+                      <div className="p-3 bg-indigo-950/30 border border-indigo-500/30 rounded-2xl text-[11px] text-indigo-200 leading-relaxed">
+                        🤖 <strong>AI Fitter Assistant Active</strong><br />
+                        Review fabrication findings, hardware load limits, glass deflection risks, and interactive chat in the main workspace view to the right.
                       </div>
                     </div>
                   )}
@@ -8396,26 +8482,17 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       );
                     })()
                   ) : activeEditorTab === 'ai_render' ? (
-                    aiRenderImage ? (
-                      <div className="flex flex-col items-center justify-center gap-3 w-full h-full max-w-2xl mx-auto">
-                        <img
-                          src={aiRenderImage}
-                          alt="AI Room Visualizer Render"
-                          className="rounded-2xl border border-slate-800 shadow-2xl max-h-[360px] w-auto object-contain transition-all duration-300 hover:scale-[1.01]"
-                        />
-                        <span className="text-[10px] text-slate-500 font-mono">Photorealistic Room View of {editingDesign.name || 'Custom Design'}</span>
-                      </div>
-                    ) : (
-                      <div className="text-center p-6 border border-dashed border-slate-850 rounded-2xl bg-slate-950/10 max-w-sm mx-auto space-y-3">
-                        <Sparkles className="w-10 h-10 text-indigo-500/80 mx-auto animate-pulse" />
-                        <div className="space-y-1">
-                          <p className="text-xs font-bold text-slate-200">No Render Generated Yet</p>
-                          <p className="text-[10px] text-slate-500 leading-relaxed">
-                            Click the **Generate AI Interior View** button in the sidebar to visualize this window design inside a room with realistic textures and lighting.
-                          </p>
-                        </div>
-                      </div>
-                    )
+                    <div className="w-full h-full min-h-[540px]">
+                      <AiFitterReviewer
+                        design={editingDesign}
+                        onUpdateDesign={(updated) => updateProperties(updated)}
+                        fabricatorSystem={selectedFabricatorSystem}
+                        onOpenTraceModal={(t) => {
+                          setActiveTrace(t);
+                          setTraceModalOpen(true);
+                        }}
+                      />
+                    </div>
                   ) : is3DView ? (
                     render3DDiagram(editingDesign)
                   ) : (
@@ -8746,6 +8823,13 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
         </div>
       )}
+
+      {/* Calculation Trace Modal ("WHY 994mm?") */}
+      <CalculationTraceModal
+        isOpen={traceModalOpen}
+        onClose={() => setTraceModalOpen(false)}
+        trace={activeTrace}
+      />
 
     </div>
   );

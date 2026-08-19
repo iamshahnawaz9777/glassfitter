@@ -291,8 +291,8 @@ const DEFAULT_TRANSACTIONS: InventoryTransaction[] = [
 // ----------------------------------------------------
 // SUPABASE CLIENT SETUP
 // ----------------------------------------------------
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabaseUrl = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_SUPABASE_URL : undefined;
+const supabaseAnonKey = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_SUPABASE_ANON_KEY : undefined;
 
 export const hasSupabaseConfig = !!(supabaseUrl && supabaseAnonKey && supabaseUrl !== 'YOUR_SUPABASE_URL');
 
@@ -364,7 +364,7 @@ const tryLocal = async <T>(path: string, options?: RequestInit): Promise<T | nul
 // ----------------------------------------------------
 class LocalDatabase {
   private initKey(key: string, defaultValue: any) {
-    if (!localStorage.getItem(key)) {
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem(key)) {
       localStorage.setItem(key, JSON.stringify(defaultValue));
     }
   }
@@ -932,14 +932,16 @@ export const db = {
   getFabricatorSystems: async (): Promise<FabricatorSystem[]> => {
     const data = await tryLocal<FabricatorSystem[]>('/fabricator-systems');
     if (data && data.length > 0) return data;
-    const saved = localStorage.getItem('wt_fabricator_systems');
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('wt_fabricator_systems') : null;
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       } catch { /* ignore */ }
     }
-    localStorage.setItem('wt_fabricator_systems', JSON.stringify(DEFAULT_FABRICATOR_SYSTEMS));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('wt_fabricator_systems', JSON.stringify(DEFAULT_FABRICATOR_SYSTEMS));
+    }
     return DEFAULT_FABRICATOR_SYSTEMS;
   },
 
@@ -1152,6 +1154,48 @@ export const DEFAULT_FABRICATOR_SYSTEMS: FabricatorSystem[] = [
       { profileCode: 'FX-20-02', profileName: 'Snap-in Bead Profile', category: 'Clip', piecesPerWindow: 4 }
     ],
     fitterNotes: 'Insert setting blocks at 100mm from glass corners. Apply continuous silicone bead before clipping snap bead.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-4516',
+    name: 'TELESCOPIC 4516 SLIDING SYSTEM',
+    description: '4-Track Telescopic heavy sliding door system with 1 fixed shutter + 3 moving shutters (994mm x 2870mm sash reference).',
+    tracks: 4,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Nakoda / Custom 4516',
+    defaultWidthMm: 4381,
+    defaultHeightMm: 2946,
+    minWidthMm: 2000,
+    maxWidthMm: 6000,
+    minHeightMm: 1800,
+    maxHeightMm: 3600,
+    applyToleranceDefault: false,
+    shutterWidthFormula: '(W - 405) / 4',
+    shutterHeightFormula: 'H - 76',
+    glassWidthFormula: 'ShutterW - 4',
+    glassHeightFormula: 'ShutterH - 4',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 4,
+    frameDeductionWidthMm: 405,
+    frameDeductionHeightMm: 76,
+    hardwareList: [
+      { hardwareId: 'hw-nylon-roller', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 85, notes: '2 per moving panel (3 moving panels x 2 = 6 pcs)' },
+      { hardwareId: 'hw-d-pull', itemName: 'D-Pull Handle Lock Set', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 250, notes: 'For moving shutters S2, S3, S4' },
+      { hardwareId: 'hw-telescopic-connector', itemName: 'Telescopic Guide & Catch Connector', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 180, notes: 'Inter-shutter sequential pull' },
+      { hardwareId: 'hw-epdm-gasket', itemName: 'EPDM Rubber Glass Gasket', quantityPerUnit: 32, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 8mm toughened' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Interlock Wool Pile Weather Strip', quantityPerUnit: 28, unit: 'meters', pricePerUnit: 18, notes: 'Between tracks & interlocks' },
+      { hardwareId: 'hw-corner-cleat', itemName: 'Corner Joint Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 30, notes: '4 sashes x 4 corners = 16 pcs' },
+      { hardwareId: 'hw-anti-lift', itemName: 'Anti-Lift Safety Block', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 20, notes: 'Top track sash retainers' }
+    ],
+    profileList: [
+      { profileCode: 'APTS-T1', profileName: 'Outer Track 4-Track Base', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'APTS-TB-4516', profileName: 'Sash Top / Bottom Rail', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'APTS-SP-4516', profileName: 'Sash Vertical Style', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'APTS-1411', profileName: 'Telescopic Interlock Profile', category: 'Interlock', piecesPerWindow: 6 },
+      { profileCode: 'APTS-TC-T1', profileName: 'Track Concealer / Cover', category: 'Clip', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Site Opening: 4381mm x 2946mm. Track 1 = Fixed Panel, Tracks 2,3,4 = Moving Right. Verified physical test sash height = 2870mm, sash widths = 994mm.',
     isDefaultPreset: true
   }
 ];

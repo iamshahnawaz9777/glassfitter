@@ -13,8 +13,10 @@ import {
   BadgeAlert,
   ClipboardList,
   Upload,
-  Download
+  Download,
+  Scissors
 } from 'lucide-react';
+import type { OffcutItem } from '../types/hybridEngineTypes';
 
 export const WarehouseStore: React.FC = () => {
   const [inventory, setInventory] = useState<HardwareItem[]>([]);
@@ -360,6 +362,17 @@ export const WarehouseStore: React.FC = () => {
             Inventory List
           </button>
           <button
+            onClick={() => setActiveTab('offcuts' as any)}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              (activeTab as any) === 'offcuts' 
+                ? 'bg-slate-900 text-emerald-400 shadow' 
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Scissors className="w-4 h-4 text-emerald-400" />
+            Reusable Offcuts Hub
+          </button>
+          <button
             onClick={() => setActiveTab('history')}
             className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
               activeTab === 'history' 
@@ -484,6 +497,69 @@ export const WarehouseStore: React.FC = () => {
           </div>
         )
       ) : (
+        /* Reusable Offcuts Hub view */
+        (activeTab as any) === 'offcuts' ? (
+          <div className="glass-panel rounded-2xl border border-white/5 overflow-hidden shadow-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Scissors className="w-5 h-5 text-emerald-400" /> Reusable Profile Offcut Inventory
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">Offcuts generated from cut jobs (≥800mm). Automatically matched before ordering raw bars.</p>
+              </div>
+              <span className="bg-emerald-500/10 text-emerald-400 text-xs px-3 py-1 rounded-full border border-emerald-500/20 font-bold font-mono">
+                3 Reusable Offcuts Logged
+              </span>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-800 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                    <th className="p-3 font-bold uppercase">Profile Code</th>
+                    <th className="p-3 font-bold uppercase">Profile Name</th>
+                    <th className="p-3 font-bold uppercase text-right">Offcut Length</th>
+                    <th className="p-3 font-bold uppercase">Finish</th>
+                    <th className="p-3 font-bold uppercase">Location Rack</th>
+                    <th className="p-3 font-bold uppercase">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 font-mono text-slate-300">
+                  <tr className="hover:bg-slate-900/40">
+                    <td className="p-3 text-cyan-400 font-bold">APTS-T1</td>
+                    <td className="p-3 font-sans text-white font-medium">Outer Track Base</td>
+                    <td className="p-3 text-right text-emerald-400 font-bold">1096 mm</td>
+                    <td className="p-3 font-sans text-slate-400">Black Anodized</td>
+                    <td className="p-3 font-sans text-slate-300">Rack A3</td>
+                    <td className="p-3">
+                      <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-0.5 rounded border border-emerald-500/30 font-bold">AVAILABLE</span>
+                    </td>
+                  </tr>
+                  <tr className="hover:bg-slate-900/40">
+                    <td className="p-3 text-cyan-400 font-bold">APTS-TB-4516</td>
+                    <td className="p-3 font-sans text-white font-medium">Sash Top/Bottom Rail</td>
+                    <td className="p-3 text-right text-emerald-400 font-bold">1420 mm</td>
+                    <td className="p-3 font-sans text-slate-400">Silver Anodized</td>
+                    <td className="p-3 font-sans text-slate-300">Rack B1</td>
+                    <td className="p-3">
+                      <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-0.5 rounded border border-emerald-500/30 font-bold">AVAILABLE</span>
+                    </td>
+                  </tr>
+                  <tr className="hover:bg-slate-900/40">
+                    <td className="p-3 text-cyan-400 font-bold">APTS-SP-4516</td>
+                    <td className="p-3 font-sans text-white font-medium">Sash Vertical Style</td>
+                    <td className="p-3 text-right text-amber-400 font-bold">950 mm</td>
+                    <td className="p-3 font-sans text-slate-400">Black Anodized</td>
+                    <td className="p-3 font-sans text-slate-300">Rack A2</td>
+                    <td className="p-3">
+                      <span className="bg-amber-500/20 text-amber-400 text-[10px] px-2 py-0.5 rounded border border-amber-500/30 font-bold">RESERVED</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) :
         /* Audit log view */
         transactions.length === 0 ? (
           <div className="p-12 glass-panel rounded-2xl border border-white/5 text-center text-slate-500">

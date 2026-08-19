@@ -12,6 +12,7 @@ interface PDFData {
   glassW: number;
   glassH: number;
   hardwareBOM: Array<{ name: string; color: string; qty: number; currentStock: number }>;
+  profileList?: Array<{ profileCode: string; profileName: string; category: string; piecesPerWindow?: number }>;
 }
 
 export function generateCuttingSheetPDF(data: PDFData) {
@@ -21,165 +22,259 @@ export function generateCuttingSheetPDF(data: PDFData) {
     format: 'a4',
   });
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  
-  // Set fonts and colors
-  // Primary colors: Indigo (#4F46E5) and Slate (#1E293B)
-  
-  // Header Background Accent Bar
-  doc.setFillColor(79, 70, 229); // Indigo
-  doc.rect(0, 0, pageWidth, 40, 'F');
-  
-  // Title
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(22);
-  doc.text('ANTIGRAVITY WINDOW SUITE', 15, 18);
-  
-  // Subtitle
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text('Precision Aluminum Fabrication Cutting Sheet & BOM', 15, 25);
-  doc.text(`Generated: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}`, 15, 32);
+  const pw = doc.internal.pageSize.getWidth();
+  const ph = doc.internal.pageSize.getHeight();
+  const navy: [number, number, number] = [11, 31, 58];
+  const blue: [number, number, number] = [29, 78, 216];
+  const slate: [number, number, number] = [71, 85, 105];
 
-  // Section: Specifications
-  doc.setTextColor(30, 41, 59); // Slate 800
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('1. Input Specifications', 15, 52);
-  
-  doc.setDrawColor(226, 232, 240); // Slate 200
-  doc.line(15, 55, pageWidth - 15, 55);
-  
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(11);
-  
-  // Create a nice grid for specifications
-  let y = 62;
-  doc.setFont('helvetica', 'bold');
-  doc.text('Profile Name:', 15, y);
-  doc.setFont('helvetica', 'normal');
-  doc.text(data.profileName, 55, y);
-  
-  y += 7;
-  doc.setFont('helvetica', 'bold');
-  doc.text('Wall Opening Size:', 15, y);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`${data.rawW} mm x ${data.rawH} mm`, 55, y);
-  
-  y += 7;
-  doc.setFont('helvetica', 'bold');
-  doc.text('10mm Site Tolerance:', 15, y);
-  doc.setFont('helvetica', 'normal');
-  doc.text(data.toleranceApplied ? 'Applied (-10mm)' : 'Not Applied', 55, y);
-
-  // Section: Target Outputs
-  y += 14;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('2. Production Target Cutting Dimensions', 15, y);
-  doc.line(15, y + 3, pageWidth - 15, y + 3);
-  
-  y += 11;
-  // Draw cards for outputs
-  const cardWidth = (pageWidth - 40) / 3;
-  const drawCard = (x: number, topY: number, title: string, dims: string, color: [number, number, number]) => {
-    // Card background
-    doc.setFillColor(248, 250, 252); // Slate 50
-    doc.roundedRect(x, topY, cardWidth, 24, 2, 2, 'F');
-    // Card border
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(x, topY, cardWidth, 24, 2, 2, 'D');
-    // Top indicator color line
-    doc.setFillColor(color[0], color[1], color[2]);
-    doc.rect(x, topY, cardWidth, 2, 'F');
+  const addPageHeader = (pageNum: number, title: string) => {
+    // Header Bar
+    doc.setFillColor(navy[0], navy[1], navy[2]);
+    doc.rect(0, 0, pw, 12, 'F');
     
-    // Texts
-    doc.setTextColor(100, 116, 139); // Slate 500
+    doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.text(title.toUpperCase(), x + 4, topY + 8);
-    
-    doc.setTextColor(30, 41, 59); // Slate 800
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.text(dims, x + 4, topY + 17);
-  };
-  
-  drawCard(15, y, 'Outer Cutting Frame', `${data.outerW} x ${data.outerH} mm`, [79, 70, 229]);
-  drawCard(15 + cardWidth + 5, y, 'Shutter Gate Rails', `${data.shutterW} x ${data.shutterH} mm`, [16, 185, 129]);
-  drawCard(15 + (cardWidth + 5) * 2, y, 'Glass Cutting Sheet', `${data.glassW} x ${data.glassH} mm`, [245, 158, 11]);
+    doc.text('ANTIGRAVITY FITTER SUITE  |  FABRICATION & CUTTING REPORT', 12, 7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.text(`PAGE ${pageNum} OF 2`, pw - 12, 7.5, { align: 'right' });
 
-  // Section: Hardware BOM
-  y += 38;
-  doc.setTextColor(30, 41, 59);
+    // Footer
+    doc.setTextColor(148, 163, 184);
+    doc.setFontSize(7);
+    doc.text(`Professional fabrication reference  •  ${title}`, 12, ph - 6);
+  };
+
+  // ================= PAGE 1: SYSTEM SUMMARY & CUTTING SCHEDULE =================
+  addPageHeader(1, 'Cutting Schedule & Profile BOQ');
+
+  let y = 18;
+  doc.setTextColor(navy[0], navy[1], navy[2]);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
-  doc.text('3. Hardware Bill of Materials (BOM)', 15, y);
-  doc.line(15, y + 3, pageWidth - 15, y + 3);
-  
-  y += 10;
-  
-  // Table headers
-  doc.setFillColor(30, 41, 59);
-  doc.rect(15, y, pageWidth - 30, 8, 'F');
-  
-  doc.setTextColor(255, 255, 255);
+  doc.text(data.profileName.toUpperCase(), 12, y);
+
+  y += 4;
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(slate[0], slate[1], slate[2]);
+  doc.text('Concise Production Fabrication Report & Cutting Sheet', 12, y);
+
+  y += 3;
+  doc.setDrawColor(blue[0], blue[1], blue[2]);
+  doc.setLineWidth(0.6);
+  doc.line(12, y, pw - 12, y);
+
+  // 1. PROJECT & SYSTEM SUMMARY TABLE
+  y += 6;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.text('Hardware Item Name', 18, y + 5.5);
-  doc.text('Color', 105, y + 5.5);
-  doc.text('Qty Req.', 135, y + 5.5);
-  doc.text('Stock Level', 165, y + 5.5);
-  
-  y += 8;
-  
-  // Table rows
-  doc.setTextColor(51, 65, 85);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  
-  data.hardwareBOM.forEach((item, index) => {
-    // Row background striping
-    if (index % 2 === 1) {
-      doc.setFillColor(241, 245, 249);
-      doc.rect(15, y, pageWidth - 30, 8, 'F');
-    }
-    
-    doc.setDrawColor(241, 245, 249);
-    doc.line(15, y + 8, pageWidth - 15, y + 8);
-    
-    doc.text(item.name, 18, y + 5.5);
-    doc.text(item.color, 105, y + 5.5);
-    doc.text(`${item.qty} pcs`, 135, y + 5.5);
-    
-    const stockStatus = item.currentStock <= 0 ? 'Out of Stock' : item.currentStock < 10 ? 'Low Stock' : 'In Stock';
-    doc.text(`${item.currentStock} (${stockStatus})`, 165, y + 5.5);
-    
-    y += 8;
+  doc.setTextColor(navy[0], navy[1], navy[2]);
+  doc.text('1. PROJECT & SYSTEM SUMMARY', 12, y);
+
+  y += 3;
+  const summaryRows = [
+    ['System & Series', `${data.profileName}`],
+    ['Site Opening Size', `${data.rawW} x ${data.rawH} mm`],
+    ['Site Tolerance', data.toleranceApplied ? '10mm Clearance Applied (-10mm)' : '0mm Direct Opening'],
+    ['Production Outer Frame', `${data.outerW.toFixed(1)} x ${data.outerH.toFixed(1)} mm`],
+    ['Configuration', '2 Track Sliding Window (2 Shutters)'],
+    ['Operation', 'Horizontal Sliding']
+  ];
+
+  doc.setFontSize(7.5);
+  summaryRows.forEach(([lbl, val], idx) => {
+    const rowY = y + (idx * 5);
+    doc.setFillColor(248, 250, 252);
+    doc.rect(12, rowY, 45, 5, 'F');
+    doc.setDrawColor(226, 232, 240);
+    doc.rect(12, rowY, pw - 24, 5, 'D');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(71, 85, 105);
+    doc.text(lbl, 14, rowY + 3.6);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.text(val, 60, rowY + 3.6);
   });
 
-  // Footer / Signatures
-  y += 15;
-  doc.setDrawColor(226, 232, 240);
-  doc.line(15, y, pageWidth - 15, y);
-  
-  y += 10;
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(8.5);
-  doc.setTextColor(148, 163, 184); // Slate 400
-  doc.text('Note: This cutting sheet contains auto-calculated dimensions based on specified window profile configurations.', 15, y);
-  doc.text('Please verify profile cuts on prototype sections before executing bulk site runs.', 15, y + 4);
-  
-  y += 15;
-  // Signatures spaces
+  y += (summaryRows.length * 5) + 6;
+
+  // 2. PRODUCTION CUTTING SIZES TABLE
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text('Prepared By: Shahnawaz Khan (Admin)', 15, y);
-  doc.text('Fitter Sign-off: ____________________', pageWidth - 80, y);
+  doc.setTextColor(navy[0], navy[1], navy[2]);
+  doc.text('2. PRODUCTION CUTTING SIZES & GLASS PANE SHEET', 12, y);
 
-  // Save the document
-  const fileName = `Cutting_Sheet_${data.profileName.replace(/\s+/g, '_')}_${data.outerW}x${data.outerH}.pdf`;
+  y += 3;
+  // Table Header
+  doc.setFillColor(navy[0], navy[1], navy[2]);
+  doc.rect(12, y, pw - 24, 6, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(7.5);
+  doc.text('COMPONENT ITEM', 14, y + 4.2);
+  doc.text('CUTTING WIDTH (W)', 70, y + 4.2);
+  doc.text('CUTTING HEIGHT (H)', 115, y + 4.2);
+  doc.text('QTY REQUIRED', 160, y + 4.2);
+
+  y += 6;
+  const cuttingItems = [
+    ['Outer Profile Frame', `${data.outerW.toFixed(1)} mm`, `${data.outerH.toFixed(1)} mm`, '1 Outer Frame'],
+    ['Sliding Gate / Sash Panel', `${data.shutterW.toFixed(1)} mm`, `${data.shutterH.toFixed(1)} mm`, '2 Shutters'],
+    ['Glass Pane Cutting Sheet', `${data.glassW.toFixed(1)} mm`, `${data.glassH.toFixed(1)} mm`, '2 Panes']
+  ];
+
+  doc.setTextColor(15, 23, 42);
+  cuttingItems.forEach((item, idx) => {
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(12, y, pw - 24, 6, 'F');
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(12, y + 6, pw - 12, y + 6);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text(item[0], 14, y + 4.2);
+    doc.setFont('helvetica', 'normal');
+    doc.text(item[1], 70, y + 4.2);
+    doc.text(item[2], 115, y + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(item[3], 160, y + 4.2);
+
+    y += 6;
+  });
+
+  y += 6;
+
+  // 3. PROFILE EXTRUSION CUT PIECES SCHEDULE TABLE
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(navy[0], navy[1], navy[2]);
+  doc.text('3. PROFILE EXTRUSION CUT PIECES SCHEDULE', 12, y);
+
+  y += 3;
+  // Table Header
+  doc.setFillColor(navy[0], navy[1], navy[2]);
+  doc.rect(12, y, pw - 24, 6, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(7.5);
+  doc.text('SR.', 14, y + 4.2);
+  doc.text('PROFILE CODE', 24, y + 4.2);
+  doc.text('EXTRUSION DESCRIPTION', 55, y + 4.2);
+  doc.text('CATEGORY', 120, y + 4.2);
+  doc.text('CUT ANGLE', 150, y + 4.2);
+  doc.text('QTY REQ.', 178, y + 4.2);
+
+  y += 6;
+  const profiles = data.profileList || [
+    { profileCode: 'NK-27-01', profileName: '2 Track Outer Frame (50mm)', category: 'Frame', piecesPerWindow: 4 },
+    { profileCode: 'NK-27-02', profileName: '27mm Shutter Profile', category: 'Shutter', piecesPerWindow: 4 },
+    { profileCode: 'NK-27-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
+  ];
+
+  doc.setTextColor(15, 23, 42);
+  profiles.forEach((p, idx) => {
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(12, y, pw - 24, 6, 'F');
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(12, y + 6, pw - 12, y + 6);
+
+    const isFrame = p.category === 'Frame';
+    const angleText = isFrame ? '90° / 90°' : '45° / 135°';
+
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${idx + 1}`, 14, y + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(p.profileCode, 24, y + 4.2);
+    doc.setFont('helvetica', 'normal');
+    doc.text(p.profileName, 55, y + 4.2);
+    doc.text(p.category, 120, y + 4.2);
+    doc.text(angleText, 150, y + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${p.piecesPerWindow || 4} pcs`, 178, y + 4.2);
+
+    y += 6;
+  });
+
+  // ================= PAGE 2: HARDWARE BOM & REQUISITION =================
+  doc.addPage();
+  addPageHeader(2, 'Hardware BOM & Requisition');
+
+  y = 18;
+  doc.setTextColor(navy[0], navy[1], navy[2]);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('HARDWARE BOM & STORE REQUISITION CHECKLIST', 12, y);
+
+  y += 4;
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(slate[0], slate[1], slate[2]);
+  doc.text(`Required hardware accessories for ${data.profileName}`, 12, y);
+
+  y += 3;
+  doc.setDrawColor(blue[0], blue[1], blue[2]);
+  doc.setLineWidth(0.6);
+  doc.line(12, y, pw - 12, y);
+
+  y += 6;
+  doc.setFillColor(navy[0], navy[1], navy[2]);
+  doc.rect(12, y, pw - 24, 6, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(7.5);
+  doc.text('SR.', 14, y + 4.2);
+  doc.text('HARDWARE ITEM NAME', 24, y + 4.2);
+  doc.text('SPECIFICATIONS / COLOR', 115, y + 4.2);
+  doc.text('QTY REQUIRED', 165, y + 4.2);
+
+  y += 6;
+  data.hardwareBOM.forEach((hw, idx) => {
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(12, y, pw - 24, 6, 'F');
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.line(12, y + 6, pw - 12, y + 6);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${idx + 1}`, 14, y + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(hw.name, 24, y + 4.2);
+    doc.setFont('helvetica', 'normal');
+    doc.text(hw.color || 'Standard', 115, y + 4.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${hw.qty} pcs`, 165, y + 4.2);
+
+    y += 6;
+  });
+
+  // Verification & Signatures Block
+  y += 12;
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.rect(12, y, pw - 24, 24, 'F');
+  doc.rect(12, y, pw - 24, 24, 'D');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(navy[0], navy[1], navy[2]);
+  doc.text('WORKSHOP VERIFICATION & SIGN-OFF', 16, y + 6);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(slate[0], slate[1], slate[2]);
+  doc.text('Cutter Operator Sign: ___________________________', 16, y + 16);
+  doc.text('Quality Check Sign: ___________________________', 110, y + 16);
+
+  // Save PDF Document
+  const fileName = `Fabrication_Report_${data.profileName.replace(/\s+/g, '_')}_${data.outerW.toFixed(0)}x${data.outerH.toFixed(0)}.pdf`;
   doc.save(fileName);
 }
+
