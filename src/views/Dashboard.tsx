@@ -553,175 +553,192 @@ export const Dashboard: React.FC<DashboardProps> = ({
       return;
     }
 
-    // Open window synchronously on click to prevent browser popup blockers!
+    // Open the new tab synchronously first — must happen before any await
+    // or the browser popup blocker will block it.
     const newWin = window.open('about:blank', '_blank');
     if (!newWin) {
-      alert('Pop-up blocked! Please allow pop-ups for this site to open the screenshot in a new tab.');
+      alert('Pop-up blocked! Please allow pop-ups for this site and try again.');
       return;
     }
 
-    newWin.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head><title>Generating Screenshot...</title></head>
-      <body style="background-color:#090d16;color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;">
-        <div style="font-size: 22px; font-weight: bold; margin-bottom: 8px; color: #38bdf8;">📸 Capturing Fitter Report Screenshot...</div>
-        <div style="color: #94a3b8; font-size: 13px;">Please wait while we prepare your high-resolution printable report view.</div>
-      </body>
-      </html>
-    `);
+    // Show a "loading" screen while we capture
+    newWin.document.write(`<!DOCTYPE html><html><head><title>Capturing...</title></head>
+<body style="background:#090d16;color:#fff;display:flex;flex-direction:column;align-items:center;
+justify-content:center;height:100vh;font-family:sans-serif;gap:12px;">
+  <div style="font-size:26px;">📸</div>
+  <div style="font-size:18px;font-weight:700;color:#38bdf8;">Capturing Fitter Report Screenshot...</div>
+  <div style="font-size:13px;color:#94a3b8;">Please wait a moment.</div>
+</body></html>`);
+    newWin.document.close();
 
     try {
-      const canvas = await html2canvas(reportElement, {
+      // --- Inline computed styles so html2canvas never sees oklch/oklab ---
+      // We create an off-screen container, append the inlined clone into it,
+      // run html2canvas on that, then remove it.
+      const PROPS = [
+        'color','background-color','background',
+        'border-color','border-top-color','border-right-color',
+        'border-bottom-color','border-left-color',
+        'outline-color','box-shadow','text-decoration-color',
+        'fill','stroke',
+        'display','flex-direction','flex-wrap','align-items','justify-content',
+        'flex','flex-grow','flex-shrink','flex-basis',
+        'grid-template-columns','grid-template-rows','grid-column','grid-row','gap',
+        'width','min-width','max-width','height','min-height','max-height',
+        'padding','padding-top','padding-right','padding-bottom','padding-left',
+        'margin','margin-top','margin-right','margin-bottom','margin-left',
+        'border','border-width','border-style','border-radius',
+        'font-size','font-weight','font-family','line-height','letter-spacing',
+        'text-align','vertical-align','white-space','overflow','text-overflow',
+        'position','top','right','bottom','left','z-index','opacity','visibility',
+      ];
+
+      // Clone
+      const clone = reportElement.cloneNode(true) as HTMLElement;
+      const srcEls  = Array.from(reportElement.querySelectorAll('*')) as HTMLElement[];
+      const destEls = Array.from(clone.querySelectorAll('*')) as HTMLElement[];
+
+      // Inline computed styles on every child
+      srcEls.forEach((src, i) => {
+        const dest = destEls[i];
+        if (!dest) return;
+        const cs = window.getComputedStyle(src);
+        PROPS.forEach(p => {
+          try { const v = cs.getPropertyValue(p); if (v) dest.style.setProperty(p, v); } catch (_) {}
+        });
+      });
+
+      // Inline on root clone too
+      const rootCs = window.getComputedStyle(reportElement);
+      PROPS.forEach(p => {
+        try { const v = rootCs.getPropertyValue(p); if (v) clone.style.setProperty(p, v); } catch (_) {}
+      });
+
+      // Fix fixed dimensions so it renders at natural size
+      clone.style.width = `${reportElement.scrollWidth}px`;
+      clone.style.height = 'auto';
+      clone.style.position = 'relative';
+      clone.style.left = '0';
+      clone.style.top = '0';
+
+      // Mount off-screen so html2canvas can measure layout
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-9999px;top:0;z-index:-1;pointer-events:none;';
+      host.appendChild(clone);
+      document.body.appendChild(host);
+
+      const canvas = await html2canvas(clone, {
         scale: 2,
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
-        onclone: (clonedDoc) => {
-          const styles = clonedDoc.querySelectorAll('style');
-          styles.forEach(style => {
-            if (style.innerHTML) {
-              style.innerHTML = style.innerHTML
-                .replace(/oklch\([^)]+\)/gi, '#64748b')
-                .replace(/oklab\([^)]+\)/gi, '#64748b');
-            }
-          });
-        }
+        width: reportElement.scrollWidth,
+        windowWidth: reportElement.scrollWidth,
       });
 
+      document.body.removeChild(host);
+
       const imageDataUrl = canvas.toDataURL('image/png');
-      const reportTitle = `${selectedFabricatorSystem?.name || 'Fitter'}_Report_Screenshot`;
-      const dateStr = new Date().toLocaleDateString('en-IN');
+      const reportTitle  = `${selectedFabricatorSystem?.name || 'Fitter'}_${dashboardReportType.toUpperCase()}_Screenshot`;
+      const dateStr      = new Date().toLocaleDateString('en-IN');
 
       newWin.document.open();
-      newWin.document.write(`
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>${reportTitle}</title>
-          <style>
-            * { box-sizing: border-box; margin: 0; padding: 0; }
-            body {
-              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-              background-color: #090d16;
-              color: #f8fafc;
-              min-height: 100vh;
-              display: flex;
-              flex-direction: column;
-              align-items: center;
-              padding: 24px;
-            }
-            .header-bar {
-              width: 100%;
-              max-width: 1100px;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              background-color: #1e293b;
-              padding: 16px 24px;
-              border-radius: 16px;
-              border: 1px solid #334155;
-              margin-bottom: 24px;
-              box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5);
-            }
-            .title-area h1 {
-              font-size: 18px;
-              font-weight: 700;
-              color: #38bdf8;
-              margin-bottom: 4px;
-            }
-            .title-area p {
-              font-size: 12px;
-              color: #94a3b8;
-              font-family: monospace;
-            }
-            .action-btns {
-              display: flex;
-              gap: 12px;
-            }
-            .btn {
-              display: inline-flex;
-              align-items: center;
-              gap: 8px;
-              padding: 10px 20px;
-              font-size: 13px;
-              font-weight: 700;
-              border-radius: 12px;
-              border: none;
-              cursor: pointer;
-              transition: all 0.2s ease;
-              text-decoration: none;
-            }
-            .btn-print {
-              background-color: #4f46e5;
-              color: #ffffff;
-              box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
-            }
-            .btn-print:hover {
-              background-color: #4338ca;
-            }
-            .btn-download {
-              background-color: #059669;
-              color: #ffffff;
-              box-shadow: 0 4px 12px rgba(5, 150, 105, 0.3);
-            }
-            .btn-download:hover {
-              background-color: #047857;
-            }
-            .image-container {
-              width: 100%;
-              max-width: 1100px;
-              background-color: #ffffff;
-              padding: 16px;
-              border-radius: 20px;
-              box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7);
-              display: flex;
-              justify-content: center;
-            }
-            .image-container img {
-              width: 100%;
-              height: auto;
-              border-radius: 12px;
-              display: block;
-            }
-            @media print {
-              .header-bar { display: none !important; }
-              body { background-color: #ffffff !important; padding: 0 !important; }
-              .image-container { box-shadow: none !important; padding: 0 !important; max-width: 100% !important; }
-              .image-container img { width: 100% !important; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="header-bar">
-            <div class="title-area">
-              <h1>📸 Captured Fitter Report Screenshot</h1>
-              <p>System: ${selectedFabricatorSystem?.name || 'Fitter'} | Date: ${dateStr}</p>
-            </div>
-            <div class="action-btns">
-              <button class="btn btn-print" onclick="window.print()">
-                🖨️ Print Screenshot
-              </button>
-              <a class="btn btn-download" href="${imageDataUrl}" download="${reportTitle}.png">
-                📥 Download PNG
-              </a>
-            </div>
-          </div>
-          <div class="image-container">
-            <img src="${imageDataUrl}" alt="Fitter Report Screenshot" />
-          </div>
-        </body>
-        </html>
-      `);
+      newWin.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${reportTitle}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #090d16;
+      color: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+      gap: 20px;
+    }
+    .toolbar {
+      width: 100%;
+      max-width: 1100px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1e293b;
+      padding: 14px 22px;
+      border-radius: 16px;
+      border: 1px solid #334155;
+      box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5);
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .toolbar-title h1 { font-size: 17px; font-weight: 700; color: #38bdf8; margin-bottom: 3px; }
+    .toolbar-title p  { font-size: 12px; color: #94a3b8; font-family: monospace; }
+    .toolbar-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 20px;
+      font-size: 13px;
+      font-weight: 700;
+      border-radius: 11px;
+      border: none;
+      cursor: pointer;
+      text-decoration: none;
+      transition: opacity 0.15s;
+      font-family: inherit;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn-print    { background: #4f46e5; color: #fff; }
+    .btn-download { background: #059669; color: #fff; }
+    .btn-close    { background: #475569; color: #fff; }
+    .img-wrap {
+      width: 100%;
+      max-width: 1100px;
+      background: #fff;
+      padding: 16px;
+      border-radius: 20px;
+      box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7);
+    }
+    .img-wrap img { width: 100%; height: auto; display: block; border-radius: 10px; }
+    @media print {
+      body { background: #fff !important; padding: 0 !important; gap: 0; }
+      .toolbar { display: none !important; }
+      .img-wrap { box-shadow: none !important; padding: 0 !important; max-width: 100% !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-title">
+      <h1>📸 Fitter Report Screenshot</h1>
+      <p>System: ${selectedFabricatorSystem?.name || 'Fitter'} &nbsp;|&nbsp; Tab: ${dashboardReportType.toUpperCase()} &nbsp;|&nbsp; Date: ${dateStr}</p>
+    </div>
+    <div class="toolbar-btns">
+      <button class="btn btn-print" onclick="window.print()">🖨️ Print Screenshot</button>
+      <a class="btn btn-download" href="${imageDataUrl}" download="${reportTitle}.png">📥 Download PNG</a>
+      <button class="btn btn-close" onclick="window.close()">✖ Close</button>
+    </div>
+  </div>
+  <div class="img-wrap">
+    <img src="${imageDataUrl}" alt="Fitter Report Screenshot" />
+  </div>
+</body>
+</html>`);
       newWin.document.close();
+
     } catch (err) {
-      console.error('Failed to capture screenshot:', err);
-      if (newWin) newWin.close();
-      alert('Could not capture screenshot of the report. Please try again.');
+      console.error('Screenshot failed:', err);
+      if (newWin && !newWin.closed) newWin.close();
+      alert('Could not capture screenshot. Please try again.\n\n' + String(err));
     }
   };
+
 
   const getProfileWeight = (code: string): number => {
     const codeUpper = (code || '').toUpperCase();
@@ -1431,14 +1448,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     <FileDown className="w-4 h-4" /> Export PDF Sheet
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={handleTakeScreenshot}
-                    className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-sky-600/20 cursor-pointer flex items-center gap-2 active:scale-95 transition"
-                    title="Capture Report Screenshot & Open in New Tab"
-                  >
-                    <Camera className="w-4 h-4" /> Take Screenshot
-                  </button>
 
                   <button
                     type="button"
