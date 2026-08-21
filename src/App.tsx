@@ -116,7 +116,7 @@ export default function App() {
     localStorage.removeItem('wt_session_user');
   };
 
-  const isPrintReportUrl = window.location.search.includes('printReport=true');
+  const isPrintReportUrl = window.location.search.includes('printReport=true') || window.location.search.includes('printProjectReport=true');
   if (isPrintReportUrl) {
     return <Designs />;
   }

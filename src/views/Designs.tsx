@@ -91,6 +91,7 @@ interface Project {
   id: string;
   name: string;
   createdAt: string;
+  reportImages?: ReportImageItem[];
 }
 
 // Design Data Interface
@@ -345,12 +346,68 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const defaultProjName = isAiMode ? 'AI Studio Workspace' : 'Default Project';
   const initialDefaultDesigns = isAiMode ? AI_DEFAULT_DESIGNS : DEFAULT_DESIGNS;
 
-  const [designs, setDesigns] = useState<Design[]>([]);
-  const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog'>('project');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [designs, setDesigns] = useState<Design[]>(() => {
+    try {
+      const saved = localStorage.getItem(storageDesignsKey);
+      if (saved) {
+        const parsed: Design[] = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map(d => d.projectId ? d : { ...d, projectId: defaultProjId });
+        }
+      }
+    } catch {}
+    return initialDefaultDesigns.map(d => ({ ...d, projectId: defaultProjId }));
+  });
 
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(defaultProjId);
+  const [projects, setProjects] = useState<Project[]>(() => {
+    try {
+      const saved = localStorage.getItem(storageProjectsKey);
+      if (saved) {
+        const parsed: Project[] = JSON.parse(saved);
+        if (parsed && Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [{ id: defaultProjId, name: defaultProjName, createdAt: new Date().toISOString() }];
+  });
+
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlProjId = params.get('projectId');
+      if (urlProjId) return urlProjId;
+      const saved = localStorage.getItem(storageSelectedProjKey);
+      if (saved) return saved;
+    } catch {}
+    return defaultProjId;
+  });
+
+  const [selectedProjectReportType, setSelectedProjectReportType] = useState<'production' | 'boq' | 'profile_opt' | 'hardware_list'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlType = params.get('type') as any;
+      if (['production', 'boq', 'profile_opt', 'hardware_list'].includes(urlType)) return urlType;
+    } catch {}
+    return 'production';
+  });
+
+  const [viewingProjectReport, setViewingProjectReport] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('printProjectReport') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog' | 'report'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('printProjectReport') === 'true') return 'report';
+    } catch {}
+    return 'project';
+  });
+
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [isAddingProject, setIsAddingProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('');
 
@@ -432,7 +489,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const isPrint = params.get('printReport') === 'true';
-    if (isPrint || printMode) {
+    const isProjPrint = params.get('printProjectReport') === 'true';
+
+    if (isProjPrint) {
+      const projId = params.get('projectId');
+      const reportType = params.get('type') as any;
+      if (projId) {
+        setSelectedProjectId(projId);
+      }
+      setViewingProjectReport(true);
+      if (reportType) {
+        setSelectedProjectReportType(reportType);
+      }
+    } else if (isPrint || printMode) {
       const designId = params.get('designId');
       const reportType = params.get('type') as any;
 
@@ -949,11 +1018,15 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [renameLocation, setRenameLocation] = useState<string>('');
   const [renameQty, setRenameQty] = useState<number>(1);
 
-  // Reports state
+  // Reports state (Single Design)
   const [selectedReportType, setSelectedReportType] = useState<'production' | 'boq' | 'quotation' | 'profile_opt' | 'glass_opt' | 'hardware_list'>('production');
   const [isEditingReport, setIsEditingReport] = useState<boolean>(false);
   const [reportImageUrlInput, setReportImageUrlInput] = useState<string>('');
   const [uploadingReportImage, setUploadingReportImage] = useState<boolean>(false);
+
+  // All-In-One Project Master Report image state
+  const [projectReportImageUrlInput, setProjectReportImageUrlInput] = useState<string>('');
+  const [uploadingProjectReportImage, setUploadingProjectReportImage] = useState<boolean>(false);
 
   const saveProjectsToStorage = (updatedProjects: Project[]) => {
     localStorage.setItem(storageProjectsKey, JSON.stringify(updatedProjects));
@@ -3525,9 +3598,176 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     updateProperty('reportImages', existingImages.map(img => img.id === imgId ? { ...img, caption } : img));
   };
 
+  // Handlers for Project Master Report Images
+  const handleProjectReportImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+    if (!activeProj) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setUploadingProjectReportImage(true);
+    const existingImages: ReportImageItem[] = activeProj.reportImages || [];
+    const newImages: ReportImageItem[] = [];
+    let pendingCount = files.length;
+
+    Array.from(files).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) {
+          newImages.push({
+            id: `img-proj-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+            url: result,
+            name: file.name,
+            caption: file.name.replace(/\.[^/.]+$/, ''),
+            uploadedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+          });
+        }
+        pendingCount--;
+        if (pendingCount === 0) {
+          const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: [...existingImages, ...newImages] } : p);
+          saveProjectsToStorage(updatedProjects);
+          setUploadingProjectReportImage(false);
+        }
+      };
+      reader.onerror = () => {
+        pendingCount--;
+        if (pendingCount === 0) {
+          if (newImages.length > 0) {
+            const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: [...existingImages, ...newImages] } : p);
+            saveProjectsToStorage(updatedProjects);
+          }
+          setUploadingProjectReportImage(false);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    if (e.target) e.target.value = '';
+  };
+
+  const handleAddProjectReportImageUrl = () => {
+    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+    if (!activeProj || !projectReportImageUrlInput.trim()) return;
+    const existingImages: ReportImageItem[] = activeProj.reportImages || [];
+    const newImg: ReportImageItem = {
+      id: `img-proj-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      url: projectReportImageUrlInput.trim(),
+      name: 'Linked Image URL',
+      caption: 'Project Attachment Reference',
+      uploadedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    };
+    const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: [...existingImages, newImg] } : p);
+    saveProjectsToStorage(updatedProjects);
+    setProjectReportImageUrlInput('');
+  };
+
+  const handleDeleteProjectReportImage = (imgId: string) => {
+    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+    if (!activeProj) return;
+    const existingImages: ReportImageItem[] = activeProj.reportImages || [];
+    const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: existingImages.filter(img => img.id !== imgId) } : p);
+    saveProjectsToStorage(updatedProjects);
+  };
+
+  const handleUpdateProjectReportImageCaption = (imgId: string, caption: string) => {
+    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+    if (!activeProj) return;
+    const existingImages: ReportImageItem[] = activeProj.reportImages || [];
+    const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: existingImages.map(img => img.id === imgId ? { ...img, caption } : img) } : p);
+    saveProjectsToStorage(updatedProjects);
+  };
+
   // Helper to handle reports print function
   const triggerPrint = () => {
     window.print();
+  };
+
+  // Helper to take screenshot of project master report
+  const triggerProjectScreenshot = async (projName: string) => {
+    const element = document.getElementById('printable-project-report');
+    if (!element) return;
+    setScreenshotLoading(true);
+
+    const savedSheets: CSSStyleSheet[] = [];
+    const tempStyleEls: HTMLStyleElement[] = [];
+
+    try {
+      // Find all stylesheets and rewrite any oklch colors to HSL
+      for (let i = 0; i < document.styleSheets.length; i++) {
+        const sheet = document.styleSheets[i];
+        try {
+          if (!sheet.cssRules) continue;
+          let hasOklch = false;
+          let sheetText = '';
+          for (let j = 0; j < sheet.cssRules.length; j++) {
+            const ruleText = sheet.cssRules[j].cssText;
+            sheetText += ruleText + '\n';
+            if (ruleText.includes('oklch')) {
+              hasOklch = true;
+            }
+          }
+
+          if (hasOklch) {
+            const cleanedText = sheetText.replace(/oklch\([^\)]*\)/g, (match) => {
+              const inner = match.replace(/oklch\(/g, '').replace(/\)/g, '').trim();
+              const parts = inner.split(/[\s/]+/);
+              if (parts.length >= 3) {
+                const l = parseFloat(parts[0]);
+                const c = parseFloat(parts[1]);
+                const h = parseFloat(parts[2]);
+                const a = parts[3] !== undefined ? parseFloat(parts[3]) : 1;
+
+                const hue = isNaN(h) ? 0 : h;
+                const sat = Math.min(100, Math.max(0, isNaN(c) ? 0 : (c / 0.4) * 100));
+                const light = Math.min(100, Math.max(0, isNaN(l) ? 0 : l * 100));
+
+                if (parts.length >= 4) {
+                  return `hsla(${hue.toFixed(1)}, ${sat.toFixed(1)}%, ${light.toFixed(1)}%, ${a})`;
+                } else {
+                  return `hsl(${hue.toFixed(1)}, ${sat.toFixed(1)}%, ${light.toFixed(1)}%)`;
+                }
+              }
+              return 'rgba(0,0,0,0.1)';
+            });
+
+            const styleEl = document.createElement('style');
+            styleEl.textContent = cleanedText;
+            document.head.appendChild(styleEl);
+            tempStyleEls.push(styleEl);
+
+            sheet.disabled = true;
+            savedSheets.push(sheet);
+          }
+        } catch (e) {
+          // Ignore cross-origin errors
+        }
+      }
+
+      element.classList.add('screenshot-rendering');
+
+      const canvas = await html2canvas(element, {
+        useCORS: true,
+        scale: 2,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      element.classList.remove('screenshot-rendering');
+
+      const image = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = image;
+      link.download = `${projName.replace(/\s+/g, '_')}_Master_Report_${selectedProjectReportType.toUpperCase()}.png`;
+      link.click();
+    } catch (error) {
+      console.error('Error generating project report image:', error);
+      alert('Failed to generate report image: ' + error);
+    } finally {
+      tempStyleEls.forEach(el => el.remove());
+      savedSheets.forEach(sheet => sheet.disabled = false);
+      setScreenshotLoading(false);
+    }
   };
 
   // Helper to take full screenshot of the report card
@@ -5296,7 +5536,925 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     );
   };
 
-  if (printMode || window.location.search.includes('printReport=true')) {
+  // ALL-IN-ONE PROJECT MASTER REPORT VIEW RENDERER
+  const renderProjectMasterReportView = (project?: Project, projDesigns?: Design[]) => {
+    const isAllSelected = selectedProjectId === 'ALL';
+    const activeMatchedProj = projects.find(p => p.id === selectedProjectId);
+    const safeProject: Project = isAllSelected
+      ? { id: 'ALL', name: 'All My Designs (Workspace Master)', createdAt: new Date().toISOString() }
+      : (project || activeMatchedProj || projects[0] || { id: defaultProjId, name: defaultProjName, createdAt: new Date().toISOString() });
+    const safeDesigns: Design[] = (projDesigns && Array.isArray(projDesigns))
+      ? projDesigns
+      : (isAllSelected ? designs : designs.filter(d => (d.projectId || defaultProjId) === safeProject.id));
+
+    const totalUnitsCount = safeDesigns.reduce((sum, d) => sum + (d.qty || 1), 0);
+    const totalSqM = safeDesigns.reduce((sum, d) => sum + (((d.width * d.height) / 1000000) * (d.qty || 1)), 0);
+    const totalProjectCost = safeDesigns.reduce((sum, d) => sum + ((d.price || 0) * (d.qty || 1)), 0);
+
+    const allDesignsWithReports = safeDesigns.map(d => ({
+      design: d,
+      report: getCompiledReport(d)
+    }));
+
+    // Flatten all profiles across project for optimization and aggregation
+    const allProjectProfiles: any[] = [];
+    allDesignsWithReports.forEach(({ design, report }) => {
+      (report.profiles || []).forEach(p => {
+        allProjectProfiles.push({
+          ...p,
+          pos: `${design.name} (${p.pos || 'Cut'})`,
+          qty: p.qty * design.qty
+        });
+      });
+    });
+
+    // Profile weights helper
+    const getProfileWeight = (code: string): number => {
+      const codeUpper = code.toUpperCase();
+      if (codeUpper === 'APTS-T1') return 1.160;
+      if (codeUpper === 'APTS-TB-4516') return 0.840;
+      if (codeUpper === 'APTS-SP-4516') return 0.680;
+      if (codeUpper === 'APTS-1411') return 0.090;
+      if (codeUpper === 'APTS-TC-T1') return 0.400;
+
+      for (const series of NAKODA_PROFILE_SAMPLES) {
+        const matched = series.profiles.find(p => p.code.toUpperCase() === codeUpper);
+        if (matched) {
+          return parseFloat((matched.weightPer16ftKg / 4.8768).toFixed(3));
+        }
+      }
+
+      if (codeUpper.includes('TRACK') || codeUpper.includes('FRAME')) return 1.100;
+      if (codeUpper.includes('SHUTTER') || codeUpper.includes('SASH')) return 0.800;
+      if (codeUpper.includes('INTERLOCK')) return 0.600;
+      return 0.500;
+    };
+
+    // Profiles aggregated by code
+    const profileAggregates: Record<string, { desc: string; code: string; totalCutsQty: number; totalMm: number; cuts: { dim: number; qty: number; designName: string; pos: string }[] }> = {};
+    allDesignsWithReports.forEach(({ design, report }) => {
+      (report.profiles || []).forEach(p => {
+        if (!profileAggregates[p.code]) {
+          profileAggregates[p.code] = {
+            desc: p.desc,
+            code: p.code,
+            totalCutsQty: 0,
+            totalMm: 0,
+            cuts: []
+          };
+        }
+        const qty = p.qty * design.qty;
+        profileAggregates[p.code].totalCutsQty += qty;
+        profileAggregates[p.code].totalMm += (p.dim * qty);
+        profileAggregates[p.code].cuts.push({
+          dim: p.dim,
+          qty: qty,
+          designName: design.name,
+          pos: p.pos || 'Cut'
+        });
+      });
+    });
+
+    // Hardware aggregated by name
+    const hardwareAggregates: Record<string, { name: string; qty: number; unit: string; notes: string; usages: { designName: string; qty: number }[] }> = {};
+    allDesignsWithReports.forEach(({ design, report }) => {
+      (report.hardware || []).forEach(h => {
+        const key = h.desc;
+        if (!hardwareAggregates[key]) {
+          hardwareAggregates[key] = {
+            name: h.desc,
+            qty: 0,
+            unit: h.unit || 'Pcs',
+            notes: h.code || '',
+            usages: []
+          };
+        }
+        const qty = h.qty * design.qty;
+        hardwareAggregates[key].qty += qty;
+        hardwareAggregates[key].usages.push({
+          designName: design.name,
+          qty
+        });
+      });
+      (design.customHardware || []).forEach(ch => {
+        const key = ch.name;
+        if (!hardwareAggregates[key]) {
+          hardwareAggregates[key] = {
+            name: ch.name,
+            qty: 0,
+            unit: 'Pcs',
+            notes: ch.type || '',
+            usages: []
+          };
+        }
+        const qty = ch.qty * design.qty;
+        hardwareAggregates[key].qty += qty;
+        hardwareAggregates[key].usages.push({
+          designName: design.name,
+          qty
+        });
+      });
+    });
+
+    // Aggregated Glass Cut List
+    const glassPanesList: { desc: string; dim: string; width: number; height: number; qty: number; designName: string; location: string; pos: string; totalAreaSqM: number }[] = [];
+    allDesignsWithReports.forEach(({ design, report }) => {
+      (report.glazing || []).forEach(g => {
+        const dims = g.dim.split('X').map(s => parseFloat(s.trim()) || 0);
+        const w = dims[0] || 0;
+        const h = dims[1] || 0;
+        const qty = g.qty * design.qty;
+        const area = parseFloat(((w * h * qty) / 1000000).toFixed(3));
+        glassPanesList.push({
+          desc: g.desc,
+          dim: g.dim,
+          width: w,
+          height: h,
+          qty,
+          designName: design.name,
+          location: design.location || 'Site',
+          pos: g.pos,
+          totalAreaSqM: area
+        });
+      });
+    });
+
+    // Optimized Project 1D-CSP Nesting
+    const projectOptResults = optimizeProfilesFFD(allProjectProfiles, 1);
+
+    return (
+      <div id="printable-project-report" className="bg-white text-slate-900 p-8 rounded-3xl shadow-2xl border border-slate-100 space-y-8 w-full max-w-5xl mx-auto printable-card">
+        {/* Style block for print */}
+        <style>{`
+          @media print {
+            body {
+              background: white !important;
+              color: black !important;
+            }
+            .no-print {
+              display: none !important;
+            }
+            #printable-project-report {
+              border: none !important;
+              box-shadow: none !important;
+              padding: 0 !important;
+              width: 100% !important;
+              max-width: 100% !important;
+              margin: 0 !important;
+            }
+            #printable-project-report .bg-slate-50 {
+              background-color: #f8fafc !important;
+            }
+            #printable-project-report .bg-slate-100 {
+              background-color: #f1f5f9 !important;
+            }
+            #printable-project-report img {
+              max-height: 200px !important;
+              object-fit: contain !important;
+              page-break-inside: avoid !important;
+            }
+            .page-break-inside-avoid {
+              page-break-inside: avoid !important;
+            }
+          }
+        `}</style>
+
+        {/* 1. Report Header */}
+        <div className="flex justify-between items-start border-b-2 border-indigo-600 pb-5">
+          <div>
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
+              <span className="text-indigo-600">🌀</span> Glassology Fabrication Suite
+            </h1>
+            <p className="text-xs text-slate-500 font-semibold mt-1">
+              Project Master Production, Inventory BOQ &amp; Fabrication Report
+            </p>
+          </div>
+          <div className="text-right">
+            <h2 className="text-xl font-bold uppercase tracking-wider text-indigo-600">
+              {selectedProjectReportType === 'production'
+                ? 'Project Production Cut Sheet'
+                : selectedProjectReportType === 'boq'
+                  ? 'Project Profiles BOQ'
+                  : selectedProjectReportType === 'profile_opt'
+                    ? 'Project Cutting Optimization'
+                    : 'Project Hardware & Tools Checklist'}
+            </h2>
+            <p className="text-xs text-slate-500 font-mono mt-1">Date: {new Date().toLocaleDateString('en-IN')}</p>
+          </div>
+        </div>
+
+        {/* 2. Project info summary */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+          <div>
+            <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Name</span>
+            <span className="text-xs font-bold text-slate-800">{safeProject.name}</span>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Code</span>
+            <span className="text-xs font-mono font-bold text-slate-800">GLA-PRJ-{safeProject.id.slice(0, 6).toUpperCase()}</span>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Units / Openings</span>
+            <span className="text-xs font-bold text-indigo-600 font-mono">{totalUnitsCount} Units ({safeDesigns.length} Types)</span>
+          </div>
+          <div>
+            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Glazing Area</span>
+            <span className="text-xs font-bold text-slate-800 font-mono">{totalSqM.toFixed(2)} m² ({(totalSqM * 10.764).toFixed(1)} sq.ft)</span>
+          </div>
+        </div>
+
+        {/* 3. Executive Design Schedule Table */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+              <span>📋</span> Window &amp; Door Unit Schedule (All Items in Project)
+            </h3>
+            <span className="text-[10px] font-bold text-indigo-600 font-mono">
+              Total Cost: ₹{totalProjectCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                  <th className="p-2.5 text-center">Item</th>
+                  <th className="p-2.5">Design / Reference Name</th>
+                  <th className="p-2.5">Location</th>
+                  <th className="p-2.5">Type &amp; Series</th>
+                  <th className="p-2.5">Glass Specification</th>
+                  <th className="p-2.5 text-right">Size (W × H mm)</th>
+                  <th className="p-2.5 text-center">Qty</th>
+                  <th className="p-2.5 text-right">Unit Rate (₹)</th>
+                  <th className="p-2.5 text-right font-bold">Total (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {safeDesigns.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-4 text-center text-slate-400 text-xs">
+                      No window/door designs created in this project yet. Add designs to generate the consolidated BOM &amp; Cut Sheet.
+                    </td>
+                  </tr>
+                ) : (
+                  safeDesigns.map((d, idx) => (
+                    <tr key={d.id || idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                      <td className="p-2.5 text-center font-mono font-bold text-indigo-600 bg-indigo-50/30">
+                        {d.type === 'door' ? `D${idx + 1}` : `W${idx + 1}`}
+                      </td>
+                      <td className="p-2.5 font-bold text-slate-800">{d.name}</td>
+                      <td className="p-2.5 text-slate-500">{d.location || 'Balcony / Hall'}</td>
+                      <td className="p-2.5 text-[10px]">
+                        <span className="font-semibold text-slate-700 block uppercase">{d.type}</span>
+                        <span className="text-slate-400 font-mono truncate max-w-[140px] block">{d.series}</span>
+                      </td>
+                      <td className="p-2.5 text-[10px] text-cyan-800 font-medium">{d.glass}</td>
+                      <td className="p-2.5 text-right font-mono font-semibold text-slate-700">{d.width} × {d.height}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{d.qty}</td>
+                      <td className="p-2.5 text-right font-mono text-slate-600">₹{d.price.toLocaleString('en-IN')}</td>
+                      <td className="p-2.5 text-right font-mono font-bold text-indigo-600">₹{(d.price * d.qty).toLocaleString('en-IN')}</td>
+                    </tr>
+                  ))
+                )}
+                <tr className="bg-indigo-50/40 border-t-2 border-indigo-200 font-bold">
+                  <td colSpan={6} className="p-2.5 text-indigo-900">Project Master Grand Total ({totalUnitsCount} Units)</td>
+                  <td className="p-2.5 text-center font-mono font-bold text-indigo-900">{totalUnitsCount}</td>
+                  <td className="p-2.5 text-right text-indigo-700">-</td>
+                  <td className="p-2.5 text-right font-mono font-extrabold text-indigo-600 text-sm">
+                    ₹{totalProjectCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* 4. Attached Project Reference & Site Images */}
+        {safeProject.reportImages && safeProject.reportImages.length > 0 && (
+          <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                <span className="text-indigo-600">📸</span> Project Site Photos &amp; Elevation Blueprints
+              </h3>
+              <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
+                {safeProject.reportImages.length} {safeProject.reportImages.length === 1 ? 'Attachment' : 'Attachments'}
+              </span>
+            </div>
+
+            <div className={`grid gap-3 ${safeProject.reportImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : safeProject.reportImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
+              {safeProject.reportImages.map((img, imgIdx) => (
+                <div key={img.id || imgIdx} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
+                  <div className="h-40 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
+                    <img
+                      src={img.url}
+                      alt={img.caption || `Project attachment ${imgIdx + 1}`}
+                      className="max-h-full max-w-full object-contain rounded"
+                    />
+                  </div>
+                  <div className="p-2 bg-slate-50 border-t border-slate-100 flex flex-col gap-1 px-3">
+                    <span className="text-[10px] font-bold text-slate-800 truncate">
+                      {img.caption || `Project Image #${imgIdx + 1}`}
+                    </span>
+                    <div className="flex items-center justify-between text-[8px] font-mono text-slate-400">
+                      <span className="truncate max-w-[140px]">{img.name || `Attachment ${imgIdx + 1}`}</span>
+                      {img.uploadedAt && <span>{img.uploadedAt}</span>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 5. SPECIFIC REPORT TABLES ACCORDING TO SELECTED TAB */}
+        {selectedProjectReportType === 'production' ? (
+          /* TAB 1: PRODUCTION CUT SHEET (BOM, Glass Cut-Size, Hardware Details for All Designs) */
+          <div className="space-y-8">
+            {/* Consolidated Glass Ordering Summary */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-cyan-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>💎</span> Consolidated Project Glass Ordering Cut List (All Units)
+                </h4>
+                <span className="text-[10px] font-mono text-slate-500 font-semibold bg-slate-100 px-2 py-0.5 rounded">
+                  Total {glassPanesList.reduce((s, g) => s + g.qty, 0)} Glass Panes
+                </span>
+              </div>
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                      <th className="p-2.5">Glass Specification</th>
+                      <th className="p-2.5 text-right font-mono">Cut Size (W × H mm)</th>
+                      <th className="p-2.5 text-center">Qty (Pcs)</th>
+                      <th className="p-2.5 text-right">Area (m²)</th>
+                      <th className="p-2.5">Origin Design Unit</th>
+                      <th className="p-2.5 text-center">Position</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {glassPanesList.map((g, gIdx) => (
+                      <tr key={gIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">{g.desc}</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{g.dim}</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/60">{g.qty}</td>
+                        <td className="p-2.5 text-right font-mono text-slate-600">{g.totalAreaSqM} m²</td>
+                        <td className="p-2.5 text-slate-700 font-medium">{g.designName} <span className="text-slate-400 text-[10px]">({g.location})</span></td>
+                        <td className="p-2.5 text-center font-mono text-[10px] text-indigo-600 bg-indigo-50/40 font-bold">{g.pos}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Design-by-Design Detailed Fabrication Cut Sheets */}
+            <div className="space-y-6">
+              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+                <span>🏭</span> Unit-by-Unit Fabrication BOM &amp; Profiles Cut List
+              </h4>
+
+              {allDesignsWithReports.map(({ design, report }, dIdx) => (
+                <div key={design.id || dIdx} className="p-5 border border-slate-200 rounded-2xl bg-white shadow-sm space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-2.5 gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 bg-indigo-600 text-white rounded font-mono font-bold text-xs">
+                        {design.type === 'door' ? `D${dIdx + 1}` : `W${dIdx + 1}`}
+                      </span>
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900">{design.name}</h4>
+                        <p className="text-[10px] text-slate-500 font-mono">
+                          {design.location || 'Location'} • {design.width}mm × {design.height}mm • Series: {design.series}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold font-mono">
+                        Qty: {design.qty} Unit{design.qty > 1 ? 's' : ''}
+                      </span>
+                      <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-lg font-bold font-mono">
+                        ₹{(design.price * design.qty).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Profile cutting table */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Aluminum Profiles Cutting List</span>
+                    <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[10px]">
+                            <th className="p-2">Profile Description</th>
+                            <th className="p-2">Code</th>
+                            <th className="p-2 text-right">Cut Length (mm)</th>
+                            <th className="p-2 text-center">Cut Angle</th>
+                            <th className="p-2 text-center">Per Unit</th>
+                            <th className="p-2 text-center font-bold">Total Qty (Pcs)</th>
+                            <th className="p-2 text-center">Position</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(report.profiles || []).map((p, pIdx) => (
+                            <tr key={pIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                              <td className="p-2 font-semibold text-slate-800">{p.desc}</td>
+                              <td className="p-2 font-mono text-slate-500">{p.code}</td>
+                              <td className="p-2 text-right font-mono font-bold text-indigo-600">{p.dim} mm</td>
+                              <td className="p-2 text-center font-mono text-[10px]">{p.angle || '90°/90°'}</td>
+                              <td className="p-2 text-center font-mono text-slate-500">{p.qty}</td>
+                              <td className="p-2 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{p.qty * design.qty}</td>
+                              <td className="p-2 text-center font-mono text-[10px] text-indigo-600 bg-indigo-50/30">{p.pos}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Glass cut size table for unit */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Unit Glass Panes</span>
+                    <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[10px]">
+                            <th className="p-2">Glass Type</th>
+                            <th className="p-2 text-right">Cut Dimensions</th>
+                            <th className="p-2 text-center">Unit Qty</th>
+                            <th className="p-2 text-center font-bold">Project Total Qty</th>
+                            <th className="p-2 text-center">Pane Reference</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(report.glazing || []).map((g, gIdx) => (
+                            <tr key={gIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                              <td className="p-2 font-semibold text-slate-800">{g.desc}</td>
+                              <td className="p-2 text-right font-mono font-bold text-cyan-700">{g.dim} mm</td>
+                              <td className="p-2 text-center font-mono text-slate-500">{g.qty}</td>
+                              <td className="p-2 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{g.qty * design.qty}</td>
+                              <td className="p-2 text-center font-mono text-[10px] text-cyan-700 bg-cyan-50/30">{g.pos}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : selectedProjectReportType === 'boq' ? (
+          /* TAB 2: PROFILES BOQ SHEET (Standard Bar Ordering & Offcuts Logging for All Designs) */
+          <div className="space-y-8">
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider">Project Profiles Bill of Quantities (Standard 6m / 18ft Bars)</h4>
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                      <th className="p-2.5">Profile Name</th>
+                      <th className="p-2.5">Code</th>
+                      <th className="p-2.5 text-right font-mono">Standard Bar</th>
+                      <th className="p-2.5 text-center">Total Cuts</th>
+                      <th className="p-2.5 text-right">Net Length (Mtr)</th>
+                      <th className="p-2.5 text-right font-bold">Standard Bars to Order</th>
+                      <th className="p-2.5 text-right font-bold">Billed Qty (Mtr)</th>
+                      <th className="p-2.5 text-right">Est. Weight (kg)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.values(profileAggregates).map((pa, idx) => {
+                      const standardBarLength = 5.487;
+                      const totalNetMtr = parseFloat((pa.totalMm / 1000).toFixed(3));
+                      const barsCount = Math.ceil(totalNetMtr / standardBarLength);
+                      const billingQtyMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
+                      const unitWeight = getProfileWeight(pa.code);
+                      const totalWeightKg = parseFloat((totalNetMtr * unitWeight).toFixed(2));
+
+                      return (
+                        <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
+                          <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
+                          <td className="p-2.5 text-right font-mono text-slate-500">{standardBarLength} Mtr</td>
+                          <td className="p-2.5 text-center font-mono font-bold text-slate-700 bg-slate-100/50">{pa.totalCutsQty} Pcs</td>
+                          <td className="p-2.5 text-right font-mono font-semibold text-slate-700">{totalNetMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm">{barsCount} Bars</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{billingQtyMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-slate-600">{totalWeightKg} kg</td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-xs">
+                      <td colSpan={3} className="p-2.5 text-slate-800">Total Project Profiles Aggregation</td>
+                      <td className="p-2.5 text-center font-mono">{Object.values(profileAggregates).reduce((s, p) => s + p.totalCutsQty, 0)} Pcs</td>
+                      <td className="p-2.5 text-right font-mono">{(Object.values(profileAggregates).reduce((s, p) => s + p.totalMm, 0) / 1000).toFixed(2)} Mtr</td>
+                      <td className="p-2.5 text-right font-mono text-indigo-700 text-sm">
+                        {Object.values(profileAggregates).reduce((s, pa) => s + Math.ceil((pa.totalMm / 1000) / 5.487), 0)} Bars
+                      </td>
+                      <td className="p-2.5 text-right font-mono text-indigo-700">
+                        {(Object.values(profileAggregates).reduce((s, pa) => s + (Math.ceil((pa.totalMm / 1000) / 5.487) * 5.487), 0)).toFixed(2)} Mtr
+                      </td>
+                      <td className="p-2.5 text-right font-mono text-slate-700">
+                        {Object.values(profileAggregates).reduce((s, pa) => s + ((pa.totalMm / 1000) * getProfileWeight(pa.code)), 0).toFixed(1)} kg
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Leftovers section */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-amber-600 uppercase tracking-wider">Project Offcuts &amp; Leftovers Analysis (Inventory Recovery)</h4>
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                      <th className="p-2.5">Profile Extrusion</th>
+                      <th className="p-2.5">Code</th>
+                      <th className="p-2.5 text-right">Standard Bars</th>
+                      <th className="p-2.5 text-right">Net Used (Mtr)</th>
+                      <th className="p-2.5 text-right text-emerald-600 font-bold">Est. Reusable Rest (&gt;800mm)</th>
+                      <th className="p-2.5 text-right text-amber-600 font-bold">Est. Scrap Waste</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.values(profileAggregates).map((pa, idx) => {
+                      const standardBarLength = 5.487;
+                      const totalNetMtr = parseFloat((pa.totalMm / 1000).toFixed(3));
+                      const barsCount = Math.ceil(totalNetMtr / standardBarLength);
+                      const totalBilledMtr = barsCount * standardBarLength;
+                      const leftoverTotalMtr = Math.max(0, totalBilledMtr - totalNetMtr);
+                      const reusableMtr = parseFloat((leftoverTotalMtr * 0.65).toFixed(2));
+                      const scrapMtr = parseFloat((leftoverTotalMtr * 0.35).toFixed(2));
+
+                      return (
+                        <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
+                          <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
+                          <td className="p-2.5 text-right font-mono">{barsCount} Bars</td>
+                          <td className="p-2.5 text-right font-mono">{totalNetMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-emerald-600 font-bold">{reusableMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-amber-600 font-bold">{scrapMtr} Mtr</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ) : selectedProjectReportType === 'profile_opt' ? (
+          /* TAB 3: PROFILE CUTTING OPTIMIZATION (1D-CSP Nesting Layout for All Designs in Project) */
+          <div className="space-y-8">
+            <div className="space-y-4">
+              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider">Project-Wide 1D-CSP Nesting &amp; Cutting Layout Diagrams</h4>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-semibold bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                <div>
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Std Stock Bar Length</span>
+                  <span className="text-slate-800 font-mono">5487.0 mm (18.0 ft)</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">End Trim Margin</span>
+                  <span className="text-slate-800 font-mono">10.0 mm / bar</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Miter Saw Blade Kerf</span>
+                  <span className="text-slate-800 font-mono">10.0 mm / cut</span>
+                </div>
+                <div>
+                  <span className="text-[9px] uppercase font-bold text-slate-400 block">Reusable Rest Minimum</span>
+                  <span className="text-slate-800 font-mono">≥ 800.0 mm</span>
+                </div>
+              </div>
+
+              {projectOptResults.map((opt, pIdx) => (
+                <div key={pIdx} className="space-y-3 p-5 border border-slate-200 rounded-2xl bg-white shadow-sm">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 pb-2 gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-indigo-650 flex items-center gap-1.5">
+                        <span className="bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase">{opt.code}</span>
+                        <span className="text-slate-850 font-semibold">{opt.desc}</span>
+                      </h4>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[10px]">
+                      <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">Wt: {opt.weight_per_meter} kg/m</span>
+                      <span className="bg-indigo-50 text-indigo-650 px-2 py-0.5 rounded font-bold">Total Bars: {opt.total_bars} Pcs</span>
+                      <span className="bg-emerald-50 text-emerald-600 px-2 py-0.5 rounded font-bold">Total Cuts: {opt.total_cuts} Pcs</span>
+                      <span className="bg-red-50 text-red-600 px-2 py-0.5 rounded font-bold">Wastage: {opt.wastage_pct}%</span>
+                    </div>
+                  </div>
+
+                  {/* Bar cutting visual layout list */}
+                  <div className="space-y-3 pt-2">
+                    {opt.bars.map((bar, bIdx) => (
+                      <div key={bIdx} className="space-y-1.5">
+                        <div className="flex justify-between items-center text-[10px] font-semibold text-slate-500">
+                          <span>Bar #{bar.bar_index} [5487.0 mm]</span>
+                          <span>Remaining Offcut: {bar.remaining_length.toFixed(1)} mm</span>
+                        </div>
+
+                        {/* Graphic Bar diagram */}
+                        <div className="relative w-full h-8 bg-slate-150 border border-slate-200 rounded-lg overflow-hidden flex">
+                          <div
+                            style={{ width: `${(10 / 5487) * 100}%` }}
+                            className="h-full bg-slate-350 border-r border-slate-400 flex items-center justify-center text-[8px] font-bold text-slate-600 select-none"
+                            title="Trim Cut (10mm)"
+                          >
+                            T
+                          </div>
+
+                          {bar.cuts.map((cut, cIdx) => {
+                            const cutWidthPct = (cut.length / 5487) * 100;
+                            const isMiter = opt.code.includes('SP') || opt.code.includes('TB');
+
+                            return (
+                              <React.Fragment key={cIdx}>
+                                {cIdx > 0 && (
+                                  <div
+                                    style={{ width: `${(10 / 5487) * 100}%` }}
+                                    className="h-full bg-red-400 border-r border-l border-red-500 flex items-center justify-center text-[7px] text-white font-bold select-none"
+                                    title="Blade Waste (10mm)"
+                                  >
+                                    K
+                                  </div>
+                                )}
+                                <div
+                                  style={{ width: `${cutWidthPct}%` }}
+                                  className={`h-full border-r border-indigo-200 relative flex flex-col items-center justify-center text-[9px] font-bold text-indigo-900 select-none ${isMiter
+                                    ? 'bg-gradient-to-br from-indigo-50 to-indigo-150 [clip-path:polygon(4px_0%,_100%_0%,_calc(100%-4px)_100%,_0%_100%)]'
+                                    : 'bg-gradient-to-br from-slate-50 to-slate-100'
+                                    }`}
+                                >
+                                  <span>{cut.length}mm</span>
+                                  <span className="text-[7px] text-indigo-500 uppercase tracking-tight truncate max-w-full px-0.5">{cut.label}</span>
+                                </div>
+                              </React.Fragment>
+                            );
+                          })}
+
+                          <div
+                            style={{ flex: 1 }}
+                            className={`h-full flex items-center justify-end pr-2 text-[9px] font-bold ${bar.remaining_length >= 800
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-700'
+                              }`}
+                          >
+                            {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {/* Wastage Summary Table */}
+              <div className="pt-6">
+                <h4 className="text-xs font-bold text-indigo-650 uppercase tracking-wider mb-2">Project Profile Wastage &amp; Recycling Summary</h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-2xl bg-white shadow-sm">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                        <th className="p-2.5">Extrusion Code</th>
+                        <th className="p-2.5">Profile Name</th>
+                        <th className="p-2.5 text-center font-bold">Total Bars</th>
+                        <th className="p-2.5 text-center">Total Cuts</th>
+                        <th className="p-2.5 text-right font-bold text-emerald-600">Reusable Rest (kg)</th>
+                        <th className="p-2.5 text-right font-bold text-amber-600">Scrap Waste (kg)</th>
+                        <th className="p-2.5 text-right font-bold text-indigo-650">Opt. Wastage %</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {projectOptResults.map((opt, idx) => (
+                        <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="p-2.5 font-mono text-slate-500 font-bold">{opt.code}</td>
+                          <td className="p-2.5 font-bold text-slate-800">{opt.desc}</td>
+                          <td className="p-2.5 text-center font-mono font-extrabold text-indigo-600 bg-indigo-50/40">{opt.total_bars}</td>
+                          <td className="p-2.5 text-center font-mono font-semibold">{opt.total_cuts}</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-emerald-600">{opt.reusable_kg.toFixed(2)} kg</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-amber-600">{opt.scrap_kg.toFixed(2)} kg</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{opt.opt_waste_pct.toFixed(1)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* TAB 4: DETAILED HARDWARE & TOOL CHECKLIST (Consolidated Hardware, Glass, Profiles, Tools & Consumables) */
+          <div className="space-y-8">
+            <div className="space-y-6">
+              {/* Hardware items table */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>🔩</span> Consolidated Hardware, Rollers &amp; Locks Checklist (All Units)
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                        <th className="p-2.5">Hardware Item Description</th>
+                        <th className="p-2.5">Code / Category</th>
+                        <th className="p-2.5 text-center font-bold">Total Project Qty</th>
+                        <th className="p-2.5 text-center">Unit</th>
+                        <th className="p-2.5">Allocated Design Units</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.values(hardwareAggregates).map((ha, idx) => (
+                        <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="p-2.5 font-bold text-slate-800">{ha.name}</td>
+                          <td className="p-2.5 font-mono text-slate-500 font-medium">{ha.notes || 'HARDWARE'}</td>
+                          <td className="p-2.5 text-center font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm">{ha.qty}</td>
+                          <td className="p-2.5 text-center font-mono text-slate-600">{ha.unit}</td>
+                          <td className="p-2.5 text-[10px] text-slate-500">
+                            {ha.usages.map((u, ui) => (
+                              <span key={ui} className="inline-block bg-slate-100 px-1.5 py-0.5 rounded mr-1 mb-0.5">
+                                {u.designName}: {u.qty} {ha.unit}
+                              </span>
+                            ))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Site Consumables and Tooling */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-emerald-600 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>🧪</span> Site Installation Fasteners, Sealants &amp; Glazing Blocks
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                        <th className="p-2.5">Consumable Item</th>
+                        <th className="p-2.5">Calculation Formula</th>
+                        <th className="p-2.5 text-center font-bold">Estimated Quantity</th>
+                        <th className="p-2.5">Recommended Specification</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Weatherproof Silicone Sealant (Exterior)</td>
+                        <td className="p-2.5 text-slate-500 font-mono">1 Cartridge per ~8m frame perimeter</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
+                          {Math.max(2, Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 8000), 0)))} Cartridges (310ml)
+                        </td>
+                        <td className="p-2.5 text-slate-600 text-[11px]">Dow Corning 789 / Wacker Neutral Cure</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">EPDM Glass Setting Blocks (5mm/3mm)</td>
+                        <td className="p-2.5 text-slate-500 font-mono">2-4 Blocks per glass pane bottom rail</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
+                          {glassPanesList.reduce((s, g) => s + (g.qty * 2), 0)} Pcs
+                        </td>
+                        <td className="p-2.5 text-slate-600 text-[11px]">High-density neoprene / silicone rubber</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Stainless Steel Frame Fixing Anchor Screws</td>
+                        <td className="p-2.5 text-slate-500 font-mono">Anchor holes spaced every 300mm</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
+                          {Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 300), 0))} Pcs
+                        </td>
+                        <td className="p-2.5 text-slate-600 text-[11px]">SS-304 8x75mm countersunk masonry screws + rawl plugs</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Wool Pile Weatherstripping Seal</td>
+                        <td className="p-2.5 text-slate-500 font-mono">Double track continuous per shutter perimeter</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
+                          {Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 1000), 0) * 1.15)} Meters
+                        </td>
+                        <td className="p-2.5 text-slate-600 text-[11px]">Fin-seal silicone treated 7x6mm</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Fabrication & Installation Tools Checklist */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>🛠️</span> Required Fabrication &amp; Site Installation Tools Checklist
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                        <th className="p-2.5">Tool Name</th>
+                        <th className="p-2.5">Purpose &amp; Operation</th>
+                        <th className="p-2.5 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Heavy Duty Glass Suction Lifters (Double/Triple Cup)</td>
+                        <td className="p-2.5 text-slate-600">Safe handling and positioning of {totalSqM.toFixed(1)}m² glass panels into shutter frames</td>
+                        <td className="p-2.5 text-center font-bold text-emerald-600 font-mono text-[10px]">REQUIRED</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Precision Laser Level &amp; Spirit Level (1.2m)</td>
+                        <td className="p-2.5 text-slate-600">Checking sill levelness, plumbness, and diagonal squareness of outer frames</td>
+                        <td className="p-2.5 text-center font-bold text-emerald-600 font-mono text-[10px]">REQUIRED</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">Rotary Hammer Drill &amp; SDS Masonry Bits</td>
+                        <td className="p-2.5 text-slate-600">Drilling concrete / brick anchor holes for frame fastener installation</td>
+                        <td className="p-2.5 text-center font-bold text-emerald-600 font-mono text-[10px]">REQUIRED</td>
+                      </tr>
+                      <tr className="border-b border-slate-100 hover:bg-slate-50/50">
+                        <td className="p-2.5 font-bold text-slate-800">High-Ratio Silicone Caulking Gun + Finishing Spatulas</td>
+                        <td className="p-2.5 text-slate-600">Applying smooth weatherseal beads around perimeter joints</td>
+                        <td className="p-2.5 text-center font-bold text-emerald-600 font-mono text-[10px]">REQUIRED</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 6. Footer and signatures */}
+        <div className="flex justify-between items-center pt-8 border-t border-slate-200 text-xs text-slate-400 font-mono">
+          <span>Glassology Project Master Report • Generated for {project.name}</span>
+          <span>Lead Engineer / Approved Fabricator Signature: ________________________</span>
+        </div>
+
+      </div>
+    );
+  };
+
+  // Fullscreen / Direct Print View Render Mode
+  if (printMode || window.location.search.includes('printReport=true') || window.location.search.includes('printProjectReport=true')) {
+    const isProjectPrintMode = window.location.search.includes('printProjectReport=true') || viewingProjectReport;
+    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+    const projDesigns = designs.filter(d => (d.projectId || defaultProjId) === (activeProj?.id || defaultProjId));
+
+    if (isProjectPrintMode) {
+      if (!activeProj) {
+        return (
+          <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
+            <p className="text-sm font-medium">Loading project master report data...</p>
+          </div>
+        );
+      }
+      return (
+        <div className="min-h-screen bg-slate-950 p-4 md:p-8 flex flex-col gap-6 w-full">
+          {/* Top Control Bar */}
+          <div className="w-full max-w-5xl mx-auto flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-4 no-print shadow-xl">
+            <div className="flex items-center gap-3">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <div>
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <span>📁</span> {activeProj.name} - {
+                    selectedProjectReportType === 'production'
+                      ? 'Project Production Cut Sheet'
+                      : selectedProjectReportType === 'boq'
+                        ? 'Project Profiles BOQ'
+                        : selectedProjectReportType === 'profile_opt'
+                          ? 'Project Cutting Optimization'
+                          : 'Project Hardware & Tools Checklist'
+                  }
+                </h2>
+                <p className="text-[10px] text-slate-500 font-medium">All-In-One Master Document ({projDesigns.length} Designs, {projDesigns.reduce((s, d) => s + (d.qty || 1), 0)} Units)</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={triggerPrint}
+                className="px-4 py-2 bg-indigo-650 hover:bg-indigo-600 text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-indigo-600/10"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print / Export PDF
+              </button>
+              <button
+                onClick={() => triggerProjectScreenshot(activeProj.name)}
+                disabled={screenshotLoading}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" /> {screenshotLoading ? 'Generating...' : 'Download Image'}
+              </button>
+              <button
+                onClick={() => window.close()}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-350 hover:text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" /> Close Tab
+              </button>
+            </div>
+          </div>
+
+          {/* Fullscreen Project Report Sheet */}
+          <div className="flex-1 w-full flex justify-center print:p-0">
+            {renderProjectMasterReportView(activeProj, projDesigns)}
+          </div>
+        </div>
+      );
+    }
+
     if (!editingDesign) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
@@ -5339,7 +6497,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             <button
               onClick={() => triggerScreenshot(editingDesign.name)}
               disabled={screenshotLoading}
-              className="px-4 py-2 bg-emerald-650 hover:bg-emerald-600 text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-lg shadow-emerald-600/10"
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" /> {screenshotLoading ? 'Generating...' : 'Download Image'}
             </button>
@@ -5362,12 +6520,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
   return (
     <div className="w-full flex flex-col text-slate-200">
-
-      {/* 1. PROJECT / CATALOG WORKSPACE LISTING VIEW */}
+      {/* 1. PROJECT / CATALOG / REPORT WORKSPACE LISTING VIEW */}
       {!editingDesign ? (
         <div className="space-y-6">
 
-          {/* Header & Sub-Tabs */}
+          {/* Header & Main Action Bar */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-900 pb-5">
             <div>
               <h1 className="text-2xl font-bold font-display text-white flex items-center gap-2">
@@ -5394,211 +6551,74 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Profile / Fabricator System Dynamic Selector */}
-              <div className="flex items-center gap-2 bg-slate-950/80 p-1.5 px-3 rounded-xl border border-slate-800 shadow-inner">
-                <label className="text-xs font-semibold text-slate-400">Profile System:</label>
-                <select
-                  value={selectedFabricatorSystem?.id || ''}
-                  onChange={(e) => {
-                    const matched = fabricatorSystems.find(s => s.id === e.target.value);
-                    if (matched) applySystemToDesign(matched);
-                  }}
-                  className="bg-slate-900 text-white text-xs font-semibold p-1.5 rounded-lg border border-slate-700 outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer max-w-[260px] truncate"
-                >
-                  {fabricatorSystems.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.tracks}T | {s.defaultWidthMm}x{s.defaultHeightMm}mm)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* AI Assistant Trigger */}
-              <button
-                onClick={handleAiOptimize}
-                disabled={aiLoading}
-                className="bg-purple-600 hover:bg-purple-500 text-white px-3.5 py-2.5 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition-all shadow-lg shadow-purple-900/30 cursor-pointer active:scale-95 disabled:opacity-50"
-              >
-                <Sparkles className="w-4 h-4 text-purple-200 animate-pulse" />
-                {aiLoading ? 'Analyzing...' : '✨ AI Formula & Clearance Assistant'}
-              </button>
-
-              <button
-                onClick={handleCreateNew}
-                className={`flex items-center gap-2 px-4 py-2.5 active:scale-95 text-white font-medium text-xs rounded-xl shadow-lg transition-all cursor-pointer ${
-                  isAiMode 
-                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-indigo-600/20' 
-                    : 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-600/20'
-                }`}
-              >
-                <Plus className="w-4 h-4" /> {isAiMode ? 'Create AI Design' : 'Create CAD Design'}
-              </button>
-
-              {/* Full Screen Toggle Button for Designs Studio */}
-              {setIsAppFullScreen && (
-                <button
-                  onClick={() => setIsAppFullScreen(!isAppFullScreen)}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-805 text-slate-350 hover:text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95"
-                  title={isAppFullScreen ? "Exit Fullscreen" : "Fullscreen Workspace"}
-                >
-                  {isAppFullScreen ? (
-                    <>
-                      <Minimize2 className="w-3.5 h-3.5" /> Exit Fullscreen
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 className="w-3.5 h-3.5" /> Fullscreen Studio
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* AI DESIGN SYNTHESIS TOOLBAR (Exclusive for AI Design Studio) */}
-          {isAiMode && (
-            <div className="bg-gradient-to-r from-indigo-950/50 via-purple-950/40 to-slate-950 border border-indigo-500/30 rounded-3xl p-5 shadow-2xl space-y-4 relative overflow-hidden">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/40 shadow-inner">
-                    <Sparkles className="w-5 h-5 animate-pulse" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      AI Prompt-to-Design Synthesis Engine
-                      <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono font-semibold">Auto Engine</span>
-                    </h3>
-                    <p className="text-xs text-slate-400">Describe any custom window, sliding door, or architectural glass partition to generate it in seconds.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-indigo-300/80 bg-indigo-950/60 px-3 py-1.5 rounded-xl border border-indigo-800/50">
-                  <Bot className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Workspace: <strong className="text-indigo-200">Isolated AI Store</strong></span>
-                </div>
-              </div>
-
-              {/* Input bar */}
-              <div className="flex flex-col sm:flex-row items-center gap-3">
-                <div className="relative flex-1 w-full">
-                  <input
-                    type="text"
-                    value={aiPromptInput}
-                    onChange={(e) => setAiPromptInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleSynthesizeAiDesign(aiPromptInput);
-                    }}
-                    placeholder="e.g. 4-track telescopic patio sliding door 2400x2100 with 10mm toughened glass in Titanium Slate..."
-                    className="w-full bg-slate-950/90 border border-indigo-500/40 rounded-2xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400 shadow-inner"
-                  />
-                  {aiPromptInput && (
-                    <button
-                      onClick={() => setAiPromptInput('')}
-                      className="absolute right-3 top-3 text-slate-500 hover:text-white"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  onClick={() => handleSynthesizeAiDesign(aiPromptInput)}
-                  disabled={aiSynthesizing || !aiPromptInput.trim()}
-                  className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 active:scale-95 text-white font-bold text-xs rounded-2xl shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {aiSynthesizing ? 'Synthesizing...' : '⚡ Synthesize AI Design'}
-                </button>
-              </div>
-
-              {/* Quick suggestion pills */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-semibold text-slate-400">Quick AI Presets:</span>
-                {[
-                  '🌟 4-Track Telescopic Villa Door (2400x2100)',
-                  '🌿 3-Track Patio with SS Mesh (2100x1800)',
-                  '🏢 Soundproof 2-Track Office Slider (1800x1500)',
-                  '🚪 Commercial Double Glass Swing Door (2000x2400)',
-                  '🏡 Slim Fixed Glazing Skylight (1500x900)'
-                ].map((pill, i) => (
-                  <button
-                    key={i}
-                    onClick={() => handleSynthesizeAiDesign(pill)}
-                    className="text-[10px] bg-slate-900/80 hover:bg-indigo-900/40 text-slate-300 hover:text-indigo-200 border border-slate-800 hover:border-indigo-500/50 px-2.5 py-1 rounded-xl transition-all cursor-pointer active:scale-95"
-                  >
-                    {pill}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* CAD STUDIO WORKBENCH BANNER (Exclusive for Standard Designs Studio) */}
-          {!isAiMode && (
-            <div className="bg-gradient-to-r from-cyan-950/30 via-slate-950 to-slate-900 border border-cyan-800/40 rounded-3xl p-4 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
-                  <Ruler className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    CAD/CAM Engineering & Store Studio
-                    <span className="text-[10px] bg-cyan-500/20 text-cyan-300 px-2 py-0.5 rounded-full font-mono font-semibold">Standard CAD</span>
-                  </h3>
-                  <p className="text-xs text-slate-400">Manual section diagrams, fabrication deductions, cutting sheet optimizer, and BOQ invoices.</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
                 <span className="text-[11px] text-slate-400 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
                   Total CAD Designs: <strong className="text-cyan-400">{designs.length}</strong>
                 </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('report');
+                    setViewingProjectReport(true);
+                    setSelectedProjectReportType('production');
+                  }}
+                  className="px-3.5 py-1.5 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-md flex items-center gap-1.5"
+                  title="Open Consolidated All-In-One Project Master Report"
+                >
+                  <FileText className="w-3.5 h-3.5" /> 📑 All-In-One Report
+                </button>
                 <button
                   onClick={handleCreateNew}
                   className="px-3.5 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded-xl text-xs font-semibold cursor-pointer transition-all active:scale-95"
                 >
                   + New CAD Layout
                 </button>
-              </div>
             </div>
-          )}
-
-          {/* AI Recommendation Output Card */}
-          {aiRecommendation && (
-            <div className="p-4 bg-purple-950/40 border border-purple-800/80 rounded-2xl text-purple-200 text-xs leading-relaxed space-y-1 relative">
-              <button
-                onClick={() => setAiRecommendation('')}
-                className="absolute top-3 right-3 text-purple-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              <h4 className="font-bold text-sm text-purple-300 flex items-center gap-1.5">
-                🤖 AI Fabricator Insight:
-              </h4>
-              <p className="whitespace-pre-wrap font-sans text-purple-100">{aiRecommendation}</p>
-            </div>
-          )}
+          </div>
 
           {/* Search, Filter, Subtab Controls */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-950/40 p-4 border border-slate-900 rounded-2xl">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={() => setActiveSubTab('project')}
-                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${activeSubTab === 'project'
-                  ? 'bg-slate-900 text-indigo-400 border border-slate-800'
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('project');
+                  setViewingProjectReport(false);
+                }}
+                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${activeSubTab === 'project' && !viewingProjectReport
+                  ? 'bg-slate-900 text-indigo-400 border border-slate-800 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
                   }`}
               >
-                Project Designs
+                📁 Project Designs ({filteredDesigns.length})
               </button>
               <button
-                onClick={() => setActiveSubTab('catalog')}
-                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all ${activeSubTab === 'catalog'
-                  ? 'bg-slate-900 text-indigo-400 border border-slate-800'
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('catalog');
+                  setViewingProjectReport(false);
+                }}
+                className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${activeSubTab === 'catalog' && !viewingProjectReport
+                  ? 'bg-slate-900 text-indigo-400 border border-slate-800 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200'
                   }`}
               >
-                Catalog Templates
+                📚 Catalog Templates
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('report');
+                  setViewingProjectReport(true);
+                  setSelectedProjectReportType('production');
+                }}
+                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${(activeSubTab === 'report' || viewingProjectReport)
+                  ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/50 shadow-sm'
+                  : 'bg-indigo-950/30 text-indigo-400/80 hover:text-indigo-200 border border-indigo-900/40'
+                  }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>📑 All-In-One Project Report</span>
               </button>
             </div>
 
@@ -5619,259 +6639,643 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Projects Sidebar (col-span-3) */}
-            <div className="lg:col-span-3 bg-slate-950 border border-slate-900 rounded-3xl p-5 space-y-4 no-print shadow-xl">
-              <div className="flex items-center justify-between border-b border-slate-900 pb-3">
-                <h3 className="font-bold text-sm text-white flex items-center gap-2">
-                  <span>📁</span> Projects
-                </h3>
-                {!isAddingProject && (
+          {/* MAIN VIEW BODY SWITCHER */}
+          {(activeSubTab === 'report' || viewingProjectReport) ? (
+            /* ALL-IN-ONE PROJECT MASTER REPORT VIEW */
+            <div className="space-y-6">
+              {/* Top Navigation & Project Switcher Breadcrumb */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-950/60 p-4 border border-slate-900 rounded-2xl no-print shadow-md">
+                <div className="flex items-center gap-3">
                   <button
-                    type="button"
-                    onClick={() => setIsAddingProject(true)}
-                    className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-lg text-[10px] font-bold transition-all shadow-md cursor-pointer flex items-center gap-1"
-                    title="Add New Project"
+                    onClick={() => {
+                      setActiveSubTab('project');
+                      setViewingProjectReport(false);
+                    }}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer transition active:scale-95"
                   >
-                    <Plus className="w-3 h-3" /> New Project
+                    <ArrowRight className="w-3.5 h-3.5 rotate-180" />
+                    <span>Back to Project Designs</span>
                   </button>
-                )}
+                  <div>
+                    <h2 className="text-base font-bold text-white flex items-center gap-2">
+                      <span>📁</span> Project Master Report: <span className="text-indigo-400">{projects.find(p => p.id === selectedProjectId)?.name || 'Project'}</span>
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      Consolidated fabrication, BOM, glass &amp; hardware report across {designs.filter(d => (d.projectId || defaultProjId) === (selectedProjectId || defaultProjId)).length} window &amp; door units.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-xs px-3 py-1.5 bg-indigo-950/60 border border-indigo-800/50 text-indigo-300 font-mono font-bold rounded-xl">
+                    {designs.filter(d => (d.projectId || defaultProjId) === (selectedProjectId || defaultProjId)).reduce((s, d) => s + (d.qty || 1), 0)} Total Units
+                  </span>
+                  <button
+                    onClick={triggerPrint}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-lg shadow-indigo-600/20 transition active:scale-95"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print / Export PDF
+                  </button>
+                </div>
               </div>
 
-              {isAddingProject && (
-                <div className="space-y-2 p-3 bg-slate-900/50 border border-slate-800 rounded-xl">
-                  <input
-                    type="text"
-                    value={newProjectName}
-                    onChange={(e) => setNewProjectName(e.target.value)}
-                    placeholder="Project Name..."
-                    className="w-full bg-slate-950 border border-slate-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleCreateProject();
-                      if (e.key === 'Escape') {
-                        setIsAddingProject(false);
-                        setNewProjectName('');
+              {/* Grid Layout: Left Drawer (4 cols) & Right Printable Card (8 cols) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                {/* Left Drawer Controls */}
+                <div className="lg:col-span-4 bg-slate-950 border border-slate-900 rounded-3xl p-6 space-y-6 no-print shadow-xl">
+                  {/* Switch Active Project Dropdown in Report */}
+                  <div className="space-y-1.5 pb-4 border-b border-slate-900">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Select Project</label>
+                    <select
+                      value={selectedProjectId}
+                      onChange={(e) => setSelectedProjectId(e.target.value)}
+                      className="w-full bg-slate-900 text-white text-xs font-semibold p-2.5 rounded-xl border border-slate-800 outline-none focus:border-indigo-500 cursor-pointer"
+                    >
+                      <option value="ALL">
+                        🌟 All My Designs ({designs.length} designs, {designs.reduce((s, d) => s + (d.qty || 1), 0)} units)
+                      </option>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          📁 {p.name} ({designs.filter(d => (d.projectId || defaultProjId) === p.id).length} designs)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-indigo-400" /> Reports &amp; Specifications
+                    </h3>
+                    <p className="text-[11px] text-slate-500">Select which report type to render for the entire project.</p>
+                  </div>
+
+                  {/* Report Type Selector Buttons */}
+                  <div className="space-y-3">
+                    <button
+                      onClick={() => setSelectedProjectReportType('production')}
+                      className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedProjectReportType === 'production' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'}`}
+                    >
+                      <div className="space-y-0.5">
+                        <span className="text-xs font-bold block">Production Cut Sheet</span>
+                        <span className="text-[10px] text-slate-500 font-medium">BOM, Glass cut-size, Hardware details for all designs</span>
+                      </div>
+                      <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedProjectReportType === 'production' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'}`} />
+                    </button>
+
+                    <button
+                      onClick={() => setSelectedProjectReportType('boq')}
+                      className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedProjectReportType === 'boq' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'}`}
+                    >
+                      <div className="space-y-0.5">
+                        <span className="text-xs font-bold block">Profiles BOQ Sheet</span>
+                        <span className="text-[10px] text-slate-500 font-medium">Standard bar ordering, offcuts logging aggregated across project</span>
+                      </div>
+                      <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedProjectReportType === 'boq' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'}`} />
+                    </button>
+
+                    <button
+                      onClick={() => setSelectedProjectReportType('profile_opt')}
+                      className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedProjectReportType === 'profile_opt' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'}`}
+                    >
+                      <div className="space-y-0.5">
+                        <span className="text-xs font-bold block">Profile Cutting Optimization</span>
+                        <span className="text-[10px] text-slate-500 font-medium">1D-CSP Nesting, FFD Diagrams &amp; Wastage for all profiles</span>
+                      </div>
+                      <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedProjectReportType === 'profile_opt' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'}`} />
+                    </button>
+
+                    <button
+                      onClick={() => setSelectedProjectReportType('hardware_list')}
+                      className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedProjectReportType === 'hardware_list' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'}`}
+                    >
+                      <div className="space-y-0.5">
+                        <span className="text-xs font-bold block">Detailed Hardware &amp; Tool Checklist</span>
+                        <span className="text-[10px] text-slate-500 font-medium">Hardware, Glass, Profiles, Tools &amp; Consumables</span>
+                      </div>
+                      <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedProjectReportType === 'hardware_list' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'}`} />
+                    </button>
+                  </div>
+
+                  {/* Upload Report Images Section for Project */}
+                  <div className="pt-4 border-t border-slate-900 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Upload Report Images</span>
+                        <p className="text-[11px] text-slate-500">Upload site photos &amp; blueprints to print in report.</p>
+                      </div>
+                      {projects.find(p => p.id === selectedProjectId)?.reportImages && (projects.find(p => p.id === selectedProjectId)?.reportImages?.length || 0) > 0 && (
+                        <span className="text-[10px] bg-indigo-500/20 text-indigo-300 font-bold px-2 py-0.5 rounded-full border border-indigo-500/30">
+                          {projects.find(p => p.id === selectedProjectId)?.reportImages?.length} Images
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="w-full py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 hover:text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.98]">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingProjectReportImage ? 'Uploading Image(s)...' : 'Upload Images from Device'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/*"
+                          onChange={handleProjectReportImageFileUpload}
+                          disabled={uploadingProjectReportImage}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative flex-1">
+                          <span className="absolute left-2.5 top-2 text-slate-500">
+                            <Link className="w-3 h-3" />
+                          </span>
+                          <input
+                            type="url"
+                            value={projectReportImageUrlInput}
+                            onChange={(e) => setProjectReportImageUrlInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddProjectReportImageUrl();
+                              }
+                            }}
+                            placeholder="Or paste image URL (https://...)"
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-7 pr-2 py-1.5 text-[11px] text-white focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddProjectReportImageUrl}
+                          disabled={!projectReportImageUrlInput.trim()}
+                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-[11px] font-semibold rounded-lg border border-slate-700 transition cursor-pointer shrink-0 flex items-center gap-1"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Image List */}
+                    {(() => {
+                      const currentProjImages = projects.find(p => p.id === selectedProjectId)?.reportImages || [];
+                      if (currentProjImages.length === 0) {
+                        return (
+                          <div className="p-3 border border-dashed border-slate-850 rounded-xl text-center">
+                            <span className="text-[10px] text-slate-500">No project images attached yet. Uploaded images will appear on the final printed master report.</span>
+                          </div>
+                        );
                       }
-                    }}
-                  />
-                  <div className="flex gap-1.5 justify-end">
+                      return (
+                        <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                          {currentProjImages.map((img, idx) => (
+                            <div
+                              key={img.id || idx}
+                              className="p-2 bg-slate-900/60 border border-slate-850 rounded-xl flex items-start gap-2.5 group hover:border-slate-800 transition"
+                            >
+                              <div className="w-14 h-14 bg-slate-950 rounded-lg overflow-hidden shrink-0 border border-slate-800 flex items-center justify-center">
+                                <img
+                                  src={img.url}
+                                  alt={img.caption || `Image ${idx + 1}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <input
+                                  type="text"
+                                  value={img.caption || ''}
+                                  placeholder="Add image caption..."
+                                  onChange={(e) => handleUpdateProjectReportImageCaption(img.id, e.target.value)}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+                                />
+                                <div className="flex items-center justify-between text-[9px] text-slate-500">
+                                  <span className="truncate max-w-[120px]">{img.name || `Image #${idx + 1}`}</span>
+                                  {img.uploadedAt && <span>{img.uploadedAt}</span>}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProjectReportImage(img.id)}
+                                title="Delete Image"
+                                className="text-slate-500 hover:text-red-400 p-1 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+                                if (activeProj) {
+                                  const updatedProjects = projects.map(p => p.id === activeProj.id ? { ...p, reportImages: [] } : p);
+                                  saveProjectsToStorage(updatedProjects);
+                                }
+                              }}
+                              className="text-[10px] text-red-400/80 hover:text-red-400 font-semibold cursor-pointer"
+                            >
+                              Clear all images
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Report Actions */}
+                  <div className="pt-4 border-t border-slate-900 space-y-3">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Report Actions</span>
+                    <div className="flex flex-col gap-2">
+                      <button
+                        onClick={triggerPrint}
+                        className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-600/10 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Export PDF / Print
+                      </button>
+                      <button
+                        onClick={() => {
+                          const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+                          const url = `?printProjectReport=true&projectId=${activeProj?.id}&type=${selectedProjectReportType}`;
+                          window.open(url, '_blank');
+                        }}
+                        className="w-full py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-850 text-slate-200 hover:text-white text-xs font-semibold rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> View Fullscreen / New Tab
+                      </button>
+                      <button
+                        onClick={() => {
+                          const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+                          triggerProjectScreenshot(activeProj?.name || 'Project');
+                        }}
+                        disabled={screenshotLoading}
+                        className="w-full py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-850 text-slate-200 hover:text-white text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Camera className="w-3.5 h-3.5" /> {screenshotLoading ? 'Capturing Report...' : 'Download Report Image (PNG)'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Printable Area */}
+                <div className="lg:col-span-8 overflow-x-auto">
+                  {(() => {
+                    const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+                    const projDesigns = designs.filter(d => (d.projectId || defaultProjId) === (activeProj?.id || defaultProjId));
+                    return renderProjectMasterReportView(activeProj, projDesigns);
+                  })()}
+                </div>
+              </div>
+            </div>
+          ) : activeSubTab === 'catalog' ? (
+            /* CATALOG TEMPLATES */
+            <div className="space-y-4">
+              <div className="flex items-center justify-between bg-slate-950/60 p-4 border border-slate-900 rounded-2xl">
+                <div>
+                  <h3 className="font-bold text-white text-sm">Preset Architectural Catalogs</h3>
+                  <p className="text-slate-400 text-xs">Pick from industry standard pre-engineered configurations.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {(isAiMode ? AI_DEFAULT_DESIGNS : DEFAULT_DESIGNS).map((template) => (
+                  <div key={template.id} className="glass-panel rounded-2xl p-5 space-y-4">
+                    <div className="h-36 bg-slate-950/60 rounded-xl flex items-center justify-center">
+                      <div className="w-full h-full max-w-[140px]">
+                        {renderSVGDiagram(template, true)}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-white text-sm">{template.name}</h4>
+                      <p className="text-[11px] text-slate-400 font-mono">{template.series}</p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        const newId = `des-${Date.now()}`;
+                        const cloned = { ...template, id: newId, projectId: selectedProjectId };
+                        const updated = [...designs, cloned];
+                        setDesigns(updated);
+                        localStorage.setItem(storageDesignsKey, JSON.stringify(updated));
+                        setActiveSubTab('project');
+                        showToast(`Added ${template.name} to project.`);
+                      }}
+                      className="w-full py-2 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 text-xs font-semibold rounded-xl border border-indigo-500/30 transition-all cursor-pointer"
+                    >
+                      Use this Template
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            /* STANDARD PROJECT DESIGNS LISTING (12 cols) */
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left Column: Projects Sidebar (col-span-3) */}
+              <div className="lg:col-span-3 bg-slate-950 border border-slate-900 rounded-3xl p-5 space-y-4 no-print shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-900 pb-3">
+                  <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                    <span>📁 </span> Projects
+                  </h3>
+                  {!isAddingProject && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingProject(true)}
+                      className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-lg text-[10px] font-bold transition-all shadow-md cursor-pointer flex items-center gap-1"
+                      title="Add New Project"
+                    >
+                      <Plus className="w-3 h-3" /> New Project
+                    </button>
+                  )}
+                </div>
+
+                {isAddingProject && (
+                  <div className="space-y-2 p-3 bg-slate-900/50 border border-slate-800 rounded-xl">
+                    <input
+                      type="text"
+                      value={newProjectName}
+                      onChange={(e) => setNewProjectName(e.target.value)}
+                      placeholder="Project Name..."
+                      className="w-full bg-slate-950 border border-slate-850 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleCreateProject();
+                        if (e.key === 'Escape') {
+                          setIsAddingProject(false);
+                          setNewProjectName('');
+                        }
+                      }}
+                    />
+                    <div className="flex gap-1.5 justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAddingProject(false);
+                          setNewProjectName('');
+                        }}
+                        className="px-2 py-1 text-[10px] font-bold text-slate-400 hover:text-slate-200 cursor-pointer bg-slate-955 border border-slate-800 rounded"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCreateProject}
+                        disabled={!newProjectName.trim()}
+                        className="px-2 py-1 text-[10px] font-bold text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 cursor-pointer rounded"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5 max-h-[400px] overflow-y-auto pr-1">
+                  {projects.map((proj) => (
+                    <div
+                      key={proj.id}
+                      onClick={() => handleSelectProject(proj.id)}
+                      className={`group flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border ${selectedProjectId === proj.id
+                        ? 'bg-indigo-600/10 border-indigo-500/40 text-indigo-400 font-bold shadow-md shadow-indigo-600/5'
+                        : 'bg-slate-950/40 border-slate-900/60 hover:bg-slate-900/60 hover:border-slate-800 text-slate-400'
+                        }`}
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        <span>📁 </span>
+                        <span className="truncate text-xs font-semibold">{proj.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedProjectId(proj.id);
+                            setActiveSubTab('report');
+                            setViewingProjectReport(true);
+                            setSelectedProjectReportType('production');
+                          }}
+                          className="text-slate-400 hover:text-indigo-300 p-1 hover:bg-indigo-950/40 rounded transition-all cursor-pointer"
+                          title="Open All-In-One Master Report for this project"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                        </button>
+                        {projects.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteProject(proj.id);
+                            }}
+                            className="text-slate-500 hover:text-red-400 p-1 hover:bg-slate-900/80 rounded transition-all cursor-pointer"
+                            title="Delete Project"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Right Column: Designs Grid (col-span-9) */}
+              <div className="lg:col-span-9">
+                {/* Active Project Top Header & All-In-One Report Button */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/60 p-4 border border-slate-900 rounded-2xl mb-6 shadow-md">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-indigo-600/10 border border-indigo-500/20 rounded-xl text-indigo-400">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        {projects.find(p => p.id === selectedProjectId)?.name || 'Active Project'}
+                        <span className="text-[10px] text-slate-500 font-mono">GLA-PRJ-{(selectedProjectId || '000').slice(0, 6).toUpperCase()}</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        {filteredDesigns.length} Window &amp; Door Layout{filteredDesigns.length !== 1 ? 's' : ''} • Total Estimated Cost: <span className="text-emerald-400 font-bold font-mono">₹{filteredDesigns.reduce((s, d) => s + ((d.price || 0) * (d.qty || 1)), 0).toLocaleString('en-IN')}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        setIsAddingProject(false);
-                        setNewProjectName('');
+                        setActiveSubTab('report');
+                        setViewingProjectReport(true);
+                        setSelectedProjectReportType('production');
                       }}
-                      className="px-2 py-1 text-[10px] font-bold text-slate-400 hover:text-slate-200 cursor-pointer bg-slate-955 border border-slate-800 rounded"
+                      className="px-3.5 py-2 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-indigo-600/20 flex items-center gap-2 cursor-pointer active:scale-95"
+                      title="Open Consolidated All-In-One Project Master Report"
                     >
-                      Cancel
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>📑 All-In-One Project Report</span>
+                      <span className="bg-white/20 px-1.5 py-0.5 rounded text-[10px] font-mono">{filteredDesigns.length}</span>
                     </button>
                     <button
                       type="button"
-                      onClick={handleCreateProject}
-                      disabled={!newProjectName.trim()}
-                      className="px-2 py-1 text-[10px] font-bold text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 cursor-pointer rounded"
+                      onClick={handleCreateNew}
+                      className="px-3 py-2 bg-slate-900 hover:bg-slate-850 text-slate-200 border border-slate-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition active:scale-95"
                     >
-                      Save
+                      <Plus className="w-3.5 h-3.5" /> New Design
                     </button>
                   </div>
                 </div>
-              )}
 
-              <div className="space-y-1.5 max-h-[400px] overflow-y-auto pr-1">
-                {projects.map((proj) => (
-                  <div
-                    key={proj.id}
-                    onClick={() => handleSelectProject(proj.id)}
-                    className={`group flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border ${selectedProjectId === proj.id
-                      ? 'bg-indigo-600/10 border-indigo-500/40 text-indigo-400 font-bold shadow-md shadow-indigo-600/5'
-                      : 'bg-slate-950/40 border-slate-900/60 hover:bg-slate-900/60 hover:border-slate-800 text-slate-400'
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <span>📁</span>
-                      <span className="truncate text-xs font-semibold">{proj.name}</span>
-                    </div>
-                    {projects.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteProject(proj.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 p-1 hover:bg-slate-900/80 rounded transition-all cursor-pointer"
-                        title="Delete Project"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredDesigns.map((d) => (
+                    <div
+                      key={d.id}
+                      className="glass-panel glass-panel-hover rounded-2xl flex flex-col justify-between overflow-hidden shadow-xl"
+                    >
+                      {/* SVG Sketch Thumbnail Preview */}
+                      <div className="h-44 bg-slate-950/60 p-4 flex items-center justify-center border-b border-slate-900/60 relative">
+                        <div className="w-full h-full max-w-[180px]">
+                          {renderSVGDiagram(d, true)}
+                        </div>
 
-            {/* Right Column: Designs Grid (col-span-9) */}
-            <div className="lg:col-span-9">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredDesigns.map((d) => (
-                  <div
-                    key={d.id}
-                    className="glass-panel glass-panel-hover rounded-2xl flex flex-col justify-between overflow-hidden shadow-xl"
-                  >
-
-                    {/* SVG Sketch Thumbnail Preview */}
-                    <div className="h-44 bg-slate-950/60 p-4 flex items-center justify-center border-b border-slate-900/60 relative">
-                      <div className="w-full h-full max-w-[180px]">
-                        {renderSVGDiagram(d, true)}
+                        <span className="absolute top-3 right-3 bg-slate-900/80 px-2 py-0.5 border border-slate-800 text-[10px] text-slate-400 rounded font-semibold">
+                          Qty: {d.qty}
+                        </span>
                       </div>
 
-                      <span className="absolute top-3 right-3 bg-slate-900/80 px-2 py-0.5 border border-slate-800 text-[10px] text-slate-400 rounded font-semibold">
-                        Qty: {d.qty}
-                      </span>
-                    </div>
+                      {/* Card Content details */}
+                      <div className="p-5 flex-1 space-y-4">
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <h3 className="font-bold text-base text-white font-display truncate max-w-[180px]">
+                              {d.name}
+                            </h3>
+                            <p className="text-[11px] text-slate-500 mt-0.5 font-medium flex items-center gap-1">
+                              <span>📍 Location:</span>
+                              <span className="text-slate-400 truncate max-w-[120px]">{d.location || 'Not Specified'}</span>
+                            </p>
+                          </div>
 
-                    {/* Card Content details */}
-                    <div className="p-5 flex-1 space-y-4">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <h3 className="font-bold text-base text-white font-display truncate max-w-[180px]">
-                            {d.name}
-                          </h3>
-                          <p className="text-[11px] text-slate-500 mt-0.5 font-medium flex items-center gap-1">
-                            <span>📍 Location:</span>
-                            <span className="text-slate-400 truncate max-w-[120px]">{d.location || 'Not Specified'}</span>
+                          <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+                            {d.type}
+                          </span>
+                        </div>
+
+                        {/* Tech Specs */}
+                        <div className="bg-slate-900/30 border border-slate-900/60 rounded-xl p-3 text-xs space-y-1.5 font-mono">
+                          <p className="truncate text-slate-400">
+                            <span className="text-slate-500 font-semibold">Series:</span> {d.series}
+                          </p>
+                          <p className="text-slate-400 flex items-center gap-1.5">
+                            <span className="text-slate-500 font-semibold">Glass:</span>
+                            <span className="text-[10px] bg-slate-800/80 text-cyan-400 border border-slate-700/50 px-1.5 py-0.5 rounded truncate max-w-[180px]">
+                              {d.glass}
+                            </span>
+                          </p>
+                          <p className="text-slate-400">
+                            <span className="text-slate-500 font-semibold">Size:</span> {d.width}mm × {d.height}mm
                           </p>
                         </div>
 
-                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                          {d.type}
-                        </span>
-                      </div>
-
-                      {/* Tech Specs */}
-                      <div className="bg-slate-900/30 border border-slate-900/60 rounded-xl p-3 text-xs space-y-1.5 font-mono">
-                        <p className="truncate text-slate-400">
-                          <span className="text-slate-500 font-semibold">Series:</span> {d.series}
-                        </p>
-                        <p className="text-slate-400 flex items-center gap-1.5">
-                          <span className="text-slate-500 font-semibold">Glass:</span>
-                          <span className="text-[10px] bg-slate-800/80 text-cyan-400 border border-slate-700/50 px-1.5 py-0.5 rounded truncate max-w-[180px]">
-                            {d.glass}
+                        {/* Price */}
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-slate-500 text-xs font-semibold">Calculated Cost</span>
+                          <span className="text-emerald-400 text-lg font-bold font-display">
+                            ₹{d.price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </span>
-                        </p>
-                        <p className="text-slate-400">
-                          <span className="text-slate-500 font-semibold">Size:</span> {d.width}mm × {d.height}mm
-                        </p>
+                        </div>
                       </div>
 
-                      {/* Price */}
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="text-slate-500 text-xs font-semibold">Calculated Cost</span>
-                        <span className="text-emerald-400 text-lg font-bold font-display">
-                          ₹{d.price.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </span>
+                      {/* Card Action Buttons */}
+                      <div className="grid grid-cols-4 border-t border-slate-900 text-xs bg-slate-950/40">
+                        <button
+                          onClick={() => handleEditDesign(d)}
+                          className="py-3 font-semibold text-slate-300 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                          title="Open in dynamic editor"
+                        >
+                          <Sliders className="w-3 h-3 text-indigo-400" /> Edit
+                        </button>
+
+                        {isAiMode ? (
+                          <>
+                            <button
+                              onClick={() => {
+                                handleEditDesign(d);
+                                setActiveEditorTab('ai_render');
+                              }}
+                              className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="AI Fitter Engineering Audit"
+                            >
+                              <Bot className="w-3 h-3 text-indigo-400" /> Audit
+                            </button>
+                            <button
+                              onClick={() => {
+                                handleEditDesign(d);
+                                setActiveEditorTab('ai_render');
+                              }}
+                              className="py-3 font-semibold text-purple-400 hover:text-purple-300 hover:bg-purple-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="AI 3D Room Render"
+                            >
+                              <Sparkles className="w-3 h-3 text-purple-400" /> 3D Scene
+                            </button>
+                            <button
+                              onClick={(e) => handleTransferToOtherStudio(d, e)}
+                              className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="Copy design to CAD Designs Studio"
+                            >
+                              <ArrowRight className="w-3 h-3" /> To CAD
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => {
+                                handleEditDesign(d);
+                                setActiveEditorTab('glass_opt');
+                              }}
+                              className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="Optimize Glass Cutting"
+                            >
+                              <Scissors className="w-3 h-3" /> Cut
+                            </button>
+                            <button
+                              onClick={() => {
+                                handleEditDesign(d);
+                                setActiveEditorTab('reports');
+                              }}
+                              className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="BOQ & Invoices"
+                            >
+                              <FileText className="w-3 h-3" /> BOQ
+                            </button>
+                            <button
+                              onClick={(e) => handleTransferToOtherStudio(d, e)}
+                              className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                              title="Send to AI Design Studio for AI Audit & 3D Render"
+                            >
+                              <Bot className="w-3 h-3" /> To AI
+                            </button>
+                          </>
+                        )}
+
+                        <button
+                          onClick={() => handleDelete(d.id)}
+                          className="py-3 text-slate-500 hover:text-red-400 hover:bg-red-950/20 transition-all flex items-center justify-center cursor-pointer"
+                          title="Delete design"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
+                  ))}
 
-                    {/* Card Footer Actions */}
-                    <div className="grid grid-cols-5 border-t border-slate-900 text-[10px]">
+                  {filteredDesigns.length === 0 && (
+                    <div className="col-span-full py-16 text-center bg-slate-950/20 border border-dashed border-slate-900 rounded-3xl">
+                      <Info className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                      <p className="text-slate-400 text-sm">No custom designs found for this project.</p>
                       <button
-                        onClick={() => handleEditDesign(d)}
-                        className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                        title={isAiMode ? "Open in AI Studio Editor" : "Edit CAD Layout"}
+                        onClick={handleCreateNew}
+                        className="mt-4 px-4 py-2 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 text-xs font-semibold rounded-xl border border-indigo-500/20 transition-all"
                       >
-                        <Edit3 className="w-3 h-3" /> Edit
-                      </button>
-
-                      {isAiMode ? (
-                        <>
-                          <button
-                            onClick={() => {
-                              handleEditDesign(d);
-                              setActiveEditorTab('ai_render');
-                            }}
-                            className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="AI Fitter Engineering Audit"
-                          >
-                            <Bot className="w-3 h-3 text-indigo-400" /> Audit
-                          </button>
-                          <button
-                            onClick={() => {
-                              handleEditDesign(d);
-                              setActiveEditorTab('ai_render');
-                            }}
-                            className="py-3 font-semibold text-purple-400 hover:text-purple-300 hover:bg-purple-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="AI 3D Room Render"
-                          >
-                            <Sparkles className="w-3 h-3 text-purple-400" /> 3D Scene
-                          </button>
-                          <button
-                            onClick={(e) => handleTransferToOtherStudio(d, e)}
-                            className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="Copy design to CAD Designs Studio"
-                          >
-                            <ArrowRight className="w-3 h-3" /> To CAD
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            onClick={() => {
-                              handleEditDesign(d);
-                              setActiveEditorTab('glass_opt');
-                            }}
-                            className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="Optimize Glass Cutting"
-                          >
-                            <Scissors className="w-3 h-3" /> Cut
-                          </button>
-                          <button
-                            onClick={() => {
-                              handleEditDesign(d);
-                              setActiveEditorTab('reports');
-                            }}
-                            className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="BOQ & Invoices"
-                          >
-                            <FileText className="w-3 h-3" /> BOQ
-                          </button>
-                          <button
-                            onClick={(e) => handleTransferToOtherStudio(d, e)}
-                            className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                            title="Send to AI Design Studio for AI Audit & 3D Render"
-                          >
-                            <Bot className="w-3 h-3" /> To AI
-                          </button>
-                        </>
-                      )}
-
-                      <button
-                        onClick={(e) => handleDeleteDesign(d.id, e)}
-                        className="py-3 font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1 cursor-pointer"
-                        title="Delete Design"
-                      >
-                        <Trash2 className="w-3 h-3" /> Del
+                        Create one now
                       </button>
                     </div>
-
-                  </div>
-                ))}
-
-                {filteredDesigns.length === 0 && (
-                  <div className="col-span-full py-16 text-center bg-slate-950/20 border border-dashed border-slate-900 rounded-3xl">
-                    <Info className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                    <p className="text-slate-400 text-sm">No custom designs found for this project.</p>
-                    <button
-                      onClick={handleCreateNew}
-                      className="mt-4 px-4 py-2 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 text-xs font-semibold rounded-xl border border-indigo-500/20 transition-all"
-                    >
-                      Create one now
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
         </div>
       ) : (
@@ -6019,6 +7423,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   )}
                 </button>
               )}
+              <button
+                onClick={() => {
+                  triggerSaveDesign();
+                  setEditingDesign(null);
+                  setActiveSubTab('report');
+                  setViewingProjectReport(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 bg-indigo-950/60 hover:bg-indigo-900/80 text-indigo-300 border border-indigo-700/50 rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer active:scale-95"
+                title="Save & Open Consolidated All-In-One Project Master Report"
+              >
+                <FileText className="w-3.5 h-3.5 text-indigo-400" />
+                <span>📑 All-In-One Report</span>
+              </button>
               <button
                 onClick={triggerSaveDesign}
                 className={`flex items-center gap-2 px-4 py-2 text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95 ${
@@ -6798,6 +8215,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Report Actions</span>
 
                         <div className="flex flex-col gap-2">
+                          <button
+                            onClick={() => {
+                              triggerSaveDesign();
+                              setEditingDesign(null);
+                              setActiveSubTab('report');
+                              setViewingProjectReport(true);
+                            }}
+                            className="w-full py-2.5 bg-indigo-950/70 border border-indigo-700/50 hover:bg-indigo-900/90 text-indigo-300 hover:text-white text-xs font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-indigo-400" /> 📑 Open All-In-One Project Report
+                          </button>
+
                           <button
                             onClick={() => setIsEditingReport(!isEditingReport)}
                             className={`w-full py-2.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${isEditingReport
