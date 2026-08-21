@@ -760,166 +760,16 @@ app.post('/api/profiles', async (req, res) => {
 // ----------------------------------------------------
 
 const DEFAULT_SERVER_FABRICATOR_SYSTEMS = [
+  // ==========================================
+  // TELESCOPIC SERIES (DOORS & WINDOWS)
+  // ==========================================
   {
-    id: 'sys-bhopal-3t',
-    name: 'Bhopal Heavy 3-Track Sliding Window System',
-    description: 'Local Bhopal 65mm face heavy sliding system with 2 glass shutters + 1 stainless steel mesh shutter.',
-    tracks: 3,
-    systemType: 'Mesh Combo',
-    seriesBrand: 'Glassology Bhopal (65mm)',
-    defaultWidthMm: 1800,
-    defaultHeightMm: 1200,
-    minWidthMm: 900,
-    maxWidthMm: 3600,
-    minHeightMm: 600,
-    maxHeightMm: 2400,
-    applyToleranceDefault: true,
-    shutterWidthFormula: '(W - 14) / 3',
-    shutterHeightFormula: 'H - 75',
-    glassWidthFormula: 'ShutterW - 106',
-    glassHeightFormula: 'ShutterH - 106',
-    meshWidthFormula: 'ShutterW - 14',
-    meshHeightFormula: 'ShutterH - 14',
-    outerFrameWidthFormula: 'W',
-    outerFrameHeightFormula: 'H',
-    glassDeductionConstant: 106,
-    frameDeductionWidthMm: 14,
-    frameDeductionHeightMm: 75,
-    hardwareList: [
-      { hardwareId: 'hw-1', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 45, notes: '2 per shutter' },
-      { hardwareId: 'hw-touch-lock', itemName: 'Touch Lock / Concealed Latch', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 120, notes: 'For sashes' },
-      { hardwareId: 'hw-wool-pile', itemName: 'Wool Pile Weather Strip (6.5mm)', quantityPerUnit: 18, unit: 'meters', pricePerUnit: 15, notes: 'Acoustic & dust sealing' },
-      { hardwareId: 'hw-gasket', itemName: 'EPDM Glass Rubber Gasket', quantityPerUnit: 14, unit: 'meters', pricePerUnit: 20, notes: 'Around 5mm/8mm glass' },
-      { hardwareId: 'hw-5', itemName: 'Heavy Corner L-Cleats', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 18, notes: 'Frame & Sash joinery' },
-      { hardwareId: 'hw-screws', itemName: 'Self-Tapping Zinc Screws (38mm)', quantityPerUnit: 48, unit: 'pcs', pricePerUnit: 2, notes: 'Assembly fasteners' }
-    ],
-    profileList: [
-      { profileCode: 'BH-3T-01', profileName: '3-Track Outer Frame (65mm)', category: 'Frame', piecesPerWindow: 4 },
-      { profileCode: 'BH-3T-02', profileName: 'Heavy Sash Rail (Shutter)', category: 'Shutter', piecesPerWindow: 6 },
-      { profileCode: 'BH-3T-03', profileName: 'Interlock Profile', category: 'Interlock', piecesPerWindow: 4 },
-      { profileCode: 'BH-3T-04', profileName: 'Mesh Sash Profile', category: 'Shutter', piecesPerWindow: 2 }
-    ],
-    fitterNotes: 'Deduct 10mm site clearance cushion before cutting outer frame. Ensure interlock wool pile is fitted before sash installation.',
-    isDefaultPreset: true
-  },
-  {
-    id: 'sys-nakoda-27mm-2t',
-    name: 'Nakoda 27mm Series 2-Track Sliding System',
-    description: 'Standard 27mm slim sliding window system with 2 glass shutters for standard residential apertures.',
-    tracks: 2,
-    systemType: 'Sliding Window',
-    seriesBrand: 'Nakoda 27mm',
-    defaultWidthMm: 1500,
-    defaultHeightMm: 1200,
-    minWidthMm: 800,
-    maxWidthMm: 2400,
-    minHeightMm: 600,
-    maxHeightMm: 1800,
-    applyToleranceDefault: true,
-    shutterWidthFormula: '(W - 10) / 2',
-    shutterHeightFormula: 'H - 60',
-    glassWidthFormula: 'ShutterW - 90',
-    glassHeightFormula: 'ShutterH - 90',
-    outerFrameWidthFormula: 'W',
-    outerFrameHeightFormula: 'H',
-    glassDeductionConstant: 90,
-    frameDeductionWidthMm: 10,
-    frameDeductionHeightMm: 60,
-    hardwareList: [
-      { hardwareId: 'hw-1', itemName: 'Standard Steel Bearing Roller', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 35, notes: '2 per shutter' },
-      { hardwareId: 'hw-flush-handle', itemName: 'Flush D-Handle Lock', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 95, notes: 'Keyed or non-keyed' },
-      { hardwareId: 'hw-wool-pile', itemName: 'Standard Grey Wool Pile', quantityPerUnit: 12, unit: 'meters', pricePerUnit: 12, notes: 'Perimeter seal' },
-      { hardwareId: 'hw-gasket', itemName: 'Rubber Weather Strip', quantityPerUnit: 10, unit: 'meters', pricePerUnit: 18, notes: 'Glazing seal' },
-      { hardwareId: 'hw-5', itemName: 'L-Key Corner Joints', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 14, notes: 'Outer & Sash corners' }
-    ],
-    profileList: [
-      { profileCode: 'NK-27-01', profileName: '2 Track Outer Frame (50mm)', category: 'Frame', piecesPerWindow: 4 },
-      { profileCode: 'NK-27-02', profileName: '27mm Shutter Profile', category: 'Shutter', piecesPerWindow: 4 },
-      { profileCode: 'NK-27-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
-    ],
-    fitterNotes: 'Fasten corner joint with L-Key hex wrench. Use anti-lift block on top rail to prevent sash detachment.',
-    isDefaultPreset: true
-  },
-  {
-    id: 'sys-premium-3t-door',
-    name: 'Premium 3-Track Heavy Sliding Door System',
-    description: 'Heavy duty architectural sliding door system for balconies, patios, and shopfronts.',
-    tracks: 3,
-    systemType: 'Sliding Door',
-    seriesBrand: 'Architectural Heavy (90mm Depth)',
-    defaultWidthMm: 2700,
-    defaultHeightMm: 2100,
-    minWidthMm: 1500,
-    maxWidthMm: 4800,
-    minHeightMm: 1800,
-    maxHeightMm: 3000,
-    applyToleranceDefault: true,
-    shutterWidthFormula: '(W + 30) / 3',
-    shutterHeightFormula: 'H - 85',
-    glassWidthFormula: 'ShutterW - 120',
-    glassHeightFormula: 'ShutterH - 120',
-    outerFrameWidthFormula: 'W',
-    outerFrameHeightFormula: 'H',
-    glassDeductionConstant: 120,
-    frameDeductionWidthMm: -30,
-    frameDeductionHeightMm: 85,
-    hardwareList: [
-      { hardwareId: 'hw-2', itemName: 'Heavy-Duty Double Tandem Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 180, notes: 'Supports 120kg per sash' },
-      { hardwareId: 'hw-multipoint', itemName: 'Multi-Point Gear Mortise Lock Handle', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 450, notes: 'High security locking' },
-      { hardwareId: 'hw-heavy-pile', itemName: 'Dense High-Fins Wool Seal', quantityPerUnit: 24, unit: 'meters', pricePerUnit: 22, notes: 'Wind & rain barrier' },
-      { hardwareId: 'hw-epdm', itemName: 'EPDM Heavy Gasket', quantityPerUnit: 20, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 10-12mm toughened' },
-      { hardwareId: 'hw-cleats', itemName: 'Heavy Cast Aluminum Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 35, notes: 'Heavy structural joints' }
-    ],
-    profileList: [
-      { profileCode: 'HD-90-01', profileName: 'Heavy 3-Track Sub-Frame', category: 'Frame', piecesPerWindow: 4 },
-      { profileCode: 'HD-90-02', profileName: 'Door Sash Rail (Wide Stile)', category: 'Shutter', piecesPerWindow: 6 },
-      { profileCode: 'HD-90-03', profileName: 'Reinforced Interlock', category: 'Interlock', piecesPerWindow: 4 }
-    ],
-    fitterNotes: 'Use 10mm or 12mm Toughened Glass. Level threshold track with spirit level before anchoring into floor slab.',
-    isDefaultPreset: true
-  },
-  {
-    id: 'sys-fixed-glazing-slim',
-    name: 'Slimline Fixed Glazing System (Facade / Partition)',
-    description: 'Minimalist 1-Track fixed window and interior glass partition frame for modern aesthetic.',
-    tracks: 1,
-    systemType: 'Fixed Glazing',
-    seriesBrand: 'Slimline Fixed',
-    defaultWidthMm: 1200,
-    defaultHeightMm: 1500,
-    minWidthMm: 400,
-    maxWidthMm: 2400,
-    minHeightMm: 400,
-    maxHeightMm: 3000,
-    applyToleranceDefault: true,
-    shutterWidthFormula: 'W - 20',
-    shutterHeightFormula: 'H - 20',
-    glassWidthFormula: 'W - 45',
-    glassHeightFormula: 'H - 45',
-    outerFrameWidthFormula: 'W',
-    outerFrameHeightFormula: 'H',
-    glassDeductionConstant: 45,
-    frameDeductionWidthMm: 20,
-    frameDeductionHeightMm: 20,
-    hardwareList: [
-      { hardwareId: 'hw-silicone', itemName: 'Structural Neutral Weather Silicone Tube', quantityPerUnit: 2, unit: 'tubes', pricePerUnit: 260, notes: 'Perimeter glass bonding' },
-      { hardwareId: 'hw-setting-block', itemName: 'Neoprene Setting Blocks', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 8, notes: 'Bottom glass support' },
-      { hardwareId: 'hw-fastener', itemName: 'Frame Expansion Anchor Screws', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 15, notes: 'Wall mounting' }
-    ],
-    profileList: [
-      { profileCode: 'FX-20-01', profileName: 'Fixed Channel Outer Frame', category: 'Frame', piecesPerWindow: 4 },
-      { profileCode: 'FX-20-02', profileName: 'Snap-in Bead Profile', category: 'Clip', piecesPerWindow: 4 }
-    ],
-    fitterNotes: 'Insert setting blocks at 100mm from glass corners. Apply continuous silicone bead before clipping snap bead.',
-    isDefaultPreset: true
-  },
-  {
-    id: 'sys-telescopic-4516',
-    name: 'TELESCOPIC 4516 SLIDING SYSTEM',
-    description: '4-Track Telescopic heavy sliding door system with 1 fixed shutter + 3 moving shutters (994mm x 2870mm sash reference).',
+    id: 'sys-telescopic-4516-4t-door',
+    name: 'TELESCOPIC 4516 4-Track Heavy Patio & Villa Sliding Door System',
+    description: '4-Track Telescopic heavy architectural sliding door system with 1 fixed/parking shutter + 3 moving sequential shutters (994mm x 2870mm sash reference). Ideal for wide-span patios, balconies, and villa facades.',
     tracks: 4,
     systemType: 'Sliding Door',
-    seriesBrand: 'Nakoda / Custom 4516',
+    seriesBrand: 'Telescopic 4516 Heavy Series',
     defaultWidthMm: 4381,
     defaultHeightMm: 2946,
     minWidthMm: 2000,
@@ -940,7 +790,7 @@ const DEFAULT_SERVER_FABRICATOR_SYSTEMS = [
       { hardwareId: 'hw-nylon-roller', itemName: 'Heavy Duty Nylon Roller', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 85, notes: '2 per moving panel (3 moving panels x 2 = 6 pcs)' },
       { hardwareId: 'hw-d-pull', itemName: 'D-Pull Handle Lock Set', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 250, notes: 'For moving shutters S2, S3, S4' },
       { hardwareId: 'hw-telescopic-connector', itemName: 'Telescopic Guide & Catch Connector', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 180, notes: 'Inter-shutter sequential pull' },
-      { hardwareId: 'hw-epdm-gasket', itemName: 'EPDM Rubber Glass Gasket', quantityPerUnit: 32, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 8mm toughened' },
+      { hardwareId: 'hw-epdm-gasket', itemName: 'EPDM Rubber Glass Gasket', quantityPerUnit: 32, unit: 'meters', pricePerUnit: 25, notes: 'Glazing seal for 8mm/10mm toughened' },
       { hardwareId: 'hw-wool-pile', itemName: 'Interlock Wool Pile Weather Strip', quantityPerUnit: 28, unit: 'meters', pricePerUnit: 18, notes: 'Between tracks & interlocks' },
       { hardwareId: 'hw-corner-cleat', itemName: 'Corner Joint Cleats', quantityPerUnit: 16, unit: 'pcs', pricePerUnit: 30, notes: '4 sashes x 4 corners = 16 pcs' },
       { hardwareId: 'hw-anti-lift', itemName: 'Anti-Lift Safety Block', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 20, notes: 'Top track sash retainers' }
@@ -948,11 +798,396 @@ const DEFAULT_SERVER_FABRICATOR_SYSTEMS = [
     profileList: [
       { profileCode: 'APTS-T1', profileName: 'Outer Track 4-Track Base', category: 'Frame', piecesPerWindow: 4 },
       { profileCode: 'APTS-TB-4516', profileName: 'Sash Top / Bottom Rail', category: 'Shutter', piecesPerWindow: 8 },
-      { profileCode: 'APTS-SP-4516', profileName: 'Sash Vertical Style', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'APTS-SP-4516', profileName: 'Sash Vertical Stile', category: 'Shutter', piecesPerWindow: 8 },
       { profileCode: 'APTS-1411', profileName: 'Telescopic Interlock Profile', category: 'Interlock', piecesPerWindow: 6 },
       { profileCode: 'APTS-TC-T1', profileName: 'Track Concealer / Cover', category: 'Clip', piecesPerWindow: 4 }
     ],
     fitterNotes: 'Site Opening: 4381mm x 2946mm. Track 1 = Fixed Panel, Tracks 2,3,4 = Moving Right. Verified physical test sash height = 2870mm, sash widths = 994mm.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-3t-door',
+    name: 'TELESCOPIC 3-Track Architectural Sliding Door System',
+    description: '3-Track 3-Panel Telescopic sliding door system with sequential interlocking hardware. 2 active sliding panels stack behind 1 fixed panel or slide into a wall pocket.',
+    tracks: 3,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Telescopic 3-Track Heavy Door',
+    defaultWidthMm: 3000,
+    defaultHeightMm: 2400,
+    minWidthMm: 1800,
+    maxWidthMm: 4800,
+    minHeightMm: 1800,
+    maxHeightMm: 3000,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 60) / 3',
+    shutterHeightFormula: 'H - 72',
+    glassWidthFormula: 'ShutterW - 85',
+    glassHeightFormula: 'ShutterH - 85',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 85,
+    frameDeductionWidthMm: -60,
+    frameDeductionHeightMm: 72,
+    hardwareList: [
+      { hardwareId: 'hw-tandem-roller', itemName: 'Heavy-Duty Double Tandem Roller (120kg)', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 140, notes: '2 per panel' },
+      { hardwareId: 'hw-tele-catch', itemName: 'Telescopic Hook Catchers', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 160, notes: 'Interlocking sequential drag' },
+      { hardwareId: 'hw-mortise-lock', itemName: 'Flush Multi-Point Mortise Handle', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 350, notes: 'End panel locking' },
+      { hardwareId: 'hw-wool-seal', itemName: 'Dense Fin Weather Seal (7mm)', quantityPerUnit: 22, unit: 'meters', pricePerUnit: 18, notes: 'Perimeter acoustic seal' },
+      { hardwareId: 'hw-epdm-gasket', itemName: 'EPDM Heavy Gasket', quantityPerUnit: 18, unit: 'meters', pricePerUnit: 24, notes: '10mm/12mm toughened glass' },
+      { hardwareId: 'hw-corner-joints', itemName: 'Cast Aluminum Cleats', quantityPerUnit: 12, unit: 'pcs', pricePerUnit: 28, notes: 'Structural joints' }
+    ],
+    profileList: [
+      { profileCode: 'TL-3T-01', profileName: '3-Track Heavy Sub-Frame (90mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'TL-3T-02', profileName: 'Heavy Door Sash Rail', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'TL-3T-03', profileName: 'Telescopic Interlock Profile', category: 'Interlock', piecesPerWindow: 4 },
+      { profileCode: 'TL-3T-04', profileName: 'Bottom Guide Rail Cover', category: 'Clip', piecesPerWindow: 3 }
+    ],
+    fitterNotes: 'Ensure tracks are leveled with laser spirit before frame anchoring. Lubricate sequential hook catchers during assembly.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-2t-door',
+    name: 'TELESCOPIC 2-Track Heavy Sliding Door System',
+    description: '2-Track Heavy duty telescopic sliding door system designed for compact balcony exits, study partitions, and hotel rooms.',
+    tracks: 2,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Telescopic 2-Track Door Series',
+    defaultWidthMm: 2400,
+    defaultHeightMm: 2100,
+    minWidthMm: 1400,
+    maxWidthMm: 3600,
+    minHeightMm: 1800,
+    maxHeightMm: 2700,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 30) / 2',
+    shutterHeightFormula: 'H - 65',
+    glassWidthFormula: 'ShutterW - 80',
+    glassHeightFormula: 'ShutterH - 80',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 80,
+    frameDeductionWidthMm: -30,
+    frameDeductionHeightMm: 65,
+    hardwareList: [
+      { hardwareId: 'hw-door-roller', itemName: 'Precision Bearing Door Rollers', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 95, notes: '2 per shutter' },
+      { hardwareId: 'hw-flush-lever', itemName: 'Flush Lever Hook Lock Set', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 280, notes: 'Keyed security' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Silicone Treated Weather Strip', quantityPerUnit: 16, unit: 'meters', pricePerUnit: 14, notes: 'Dust & air sealing' },
+      { hardwareId: 'hw-gasket', itemName: 'Glazing Rubber Gasket', quantityPerUnit: 14, unit: 'meters', pricePerUnit: 20, notes: '8mm/10mm glass' }
+    ],
+    profileList: [
+      { profileCode: 'TL-2T-01', profileName: '2-Track Deep Frame (60mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'TL-2T-02', profileName: 'Door Sash Rail (Wide)', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'TL-2T-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Fasten corner joint with L-Key hex wrench. Apply anti-lift block on top rail to prevent sash detachment.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-4t-window',
+    name: 'TELESCOPIC 4-Track Panoramic Sliding Window System',
+    description: '4-Track Telescopic window system with 4 sliding sashes providing 75% unobstructed clear opening for panoramic living spaces and luxury villas.',
+    tracks: 4,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Telescopic Window 4-Track',
+    defaultWidthMm: 3200,
+    defaultHeightMm: 1600,
+    minWidthMm: 1600,
+    maxWidthMm: 4500,
+    minHeightMm: 900,
+    maxHeightMm: 2200,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 75) / 4',
+    shutterHeightFormula: 'H - 55',
+    glassWidthFormula: 'ShutterW - 68',
+    glassHeightFormula: 'ShutterH - 68',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 68,
+    frameDeductionWidthMm: -75,
+    frameDeductionHeightMm: 55,
+    hardwareList: [
+      { hardwareId: 'hw-win-roller', itemName: 'Nylon Double Bearing Window Roller', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 40, notes: '2 per sash' },
+      { hardwareId: 'hw-tele-catch-win', itemName: 'Compact Telescopic Window Catches', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 90, notes: 'Sequential drag' },
+      { hardwareId: 'hw-touch-lock', itemName: 'Concealed Touch Locks', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 110, notes: 'End sash locking' },
+      { hardwareId: 'hw-wool-strip', itemName: 'Grey Fin Wool Pile', quantityPerUnit: 24, unit: 'meters', pricePerUnit: 12, notes: 'Weather seal' }
+    ],
+    profileList: [
+      { profileCode: 'TW-4T-01', profileName: '4-Track Window Outer Base', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'TW-4T-02', profileName: 'Slimline Window Sash', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'TW-4T-03', profileName: 'Window Interlock Profile', category: 'Interlock', piecesPerWindow: 6 }
+    ],
+    fitterNotes: 'Ensure 8mm tolerance cushion at site sill. Check drainage weep holes are drilled on outer track base.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-3t-window',
+    name: 'TELESCOPIC 3-Track Window with SS Mesh System',
+    description: '3-Track Telescopic window system featuring 2 glass sliding sashes + 1 stainless steel SS304 mosquito mesh sash.',
+    tracks: 3,
+    systemType: 'Mesh Combo',
+    seriesBrand: 'Telescopic 3-Track Window & Mesh',
+    defaultWidthMm: 2400,
+    defaultHeightMm: 1400,
+    minWidthMm: 1200,
+    maxWidthMm: 3600,
+    minHeightMm: 800,
+    maxHeightMm: 1800,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 40) / 3',
+    shutterHeightFormula: 'H - 58',
+    glassWidthFormula: 'ShutterW - 78',
+    glassHeightFormula: 'ShutterH - 78',
+    meshWidthFormula: 'ShutterW - 12',
+    meshHeightFormula: 'ShutterH - 12',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 78,
+    frameDeductionWidthMm: -40,
+    frameDeductionHeightMm: 58,
+    hardwareList: [
+      { hardwareId: 'hw-roller-6', itemName: 'Steel Bearing Window Rollers', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 38, notes: '2 per shutter' },
+      { hardwareId: 'hw-mesh-spline', itemName: 'SS Mesh PVC Locking Spline', quantityPerUnit: 10, unit: 'meters', pricePerUnit: 15, notes: 'Secures SS304 mesh' },
+      { hardwareId: 'hw-touch-latches', itemName: 'Touch Lock Fasteners', quantityPerUnit: 3, unit: 'pcs', pricePerUnit: 115, notes: 'For all sashes' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Wool Pile Seal (6mm)', quantityPerUnit: 18, unit: 'meters', pricePerUnit: 12, notes: 'Acoustic seal' }
+    ],
+    profileList: [
+      { profileCode: 'TW-3T-01', profileName: '3-Track Window Frame (65mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'TW-3T-02', profileName: 'Glass Sash Profile', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'TW-3T-03', profileName: 'SS Mesh Sash Profile', category: 'Shutter', piecesPerWindow: 2 },
+      { profileCode: 'TW-3T-04', profileName: 'Interlock Profile', category: 'Interlock', piecesPerWindow: 4 }
+    ],
+    fitterNotes: 'Tension SS304 wire mesh tightly before pressing spline. Fit drainage caps on all weep holes.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-telescopic-2t-window',
+    name: 'TELESCOPIC 2-Track Slimline Sliding Window System',
+    description: 'Standard 2-Track 2-Sash slimline sliding window system with smooth glide profile geometry for modern bedrooms and kitchens.',
+    tracks: 2,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Telescopic Slimline Window',
+    defaultWidthMm: 1600,
+    defaultHeightMm: 1200,
+    minWidthMm: 800,
+    maxWidthMm: 2400,
+    minHeightMm: 600,
+    maxHeightMm: 1600,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 25) / 2',
+    shutterHeightFormula: 'H - 50',
+    glassWidthFormula: 'ShutterW - 70',
+    glassHeightFormula: 'ShutterH - 70',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 70,
+    frameDeductionWidthMm: -25,
+    frameDeductionHeightMm: 50,
+    hardwareList: [
+      { hardwareId: 'hw-roller-4', itemName: 'Smooth Glide Ball Bearing Roller', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 35, notes: '2 per sash' },
+      { hardwareId: 'hw-crescent-lock', itemName: 'Crescent Window Cam Lock', quantityPerUnit: 1, unit: 'pcs', pricePerUnit: 85, notes: 'Center meeting lock' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Standard Grey Weather Strip', quantityPerUnit: 12, unit: 'meters', pricePerUnit: 12, notes: 'Perimeter seal' }
+    ],
+    profileList: [
+      { profileCode: 'TW-2T-01', profileName: '2-Track Slim Frame (50mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'TW-2T-02', profileName: '27mm Window Shutter Rail', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'TW-2T-03', profileName: 'Slim Interlock Profile', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Fasten corner cleats firmly with hex key. Ensure interlock overlap is aligned at vertical midpoint.',
+    isDefaultPreset: true
+  },
+
+  // ==========================================
+  // SYNCHRO (SYNCHRONIZED) SERIES (DOORS & WINDOWS)
+  // ==========================================
+  {
+    id: 'sys-synchro-2t-door',
+    name: 'SYNCHRO Bi-Parting 2-Panel Synchronized Sliding Door System',
+    description: '2-Panel Bi-Parting Synchronized sliding door system with continuous stainless steel wire rope and tension pulley drive. Pulling one door effortlessly opens both sashes simultaneously in opposite directions.',
+    tracks: 2,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Synchro Synchronized Series',
+    defaultWidthMm: 2400,
+    defaultHeightMm: 2200,
+    minWidthMm: 1400,
+    maxWidthMm: 4000,
+    minHeightMm: 1800,
+    maxHeightMm: 2800,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 30) / 2',
+    shutterHeightFormula: 'H - 68',
+    glassWidthFormula: 'ShutterW - 90',
+    glassHeightFormula: 'ShutterH - 90',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 90,
+    frameDeductionWidthMm: -30,
+    frameDeductionHeightMm: 68,
+    hardwareList: [
+      { hardwareId: 'hw-synchro-kit', itemName: 'Synchro Bi-Parting Pulley & Gear Kit', quantityPerUnit: 1, unit: 'set', pricePerUnit: 750, notes: 'Complete wire transmission' },
+      { hardwareId: 'hw-ss-cable', itemName: 'High-Tensile SS316 Wire Rope (1.5mm)', quantityPerUnit: 6, unit: 'meters', pricePerUnit: 45, notes: 'Non-stretch steel cable' },
+      { hardwareId: 'hw-soft-close', itemName: 'Hydraulic Soft-Close & Open Dampers', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 320, notes: 'Prevents slamming' },
+      { hardwareId: 'hw-tandem-rollers', itemName: 'Heavy Duty Tandem Rollers (100kg)', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 160, notes: '2 per sash' },
+      { hardwareId: 'hw-magnetic-strip', itemName: 'Magnetic Center Meeting Weather Strip', quantityPerUnit: 2.2, unit: 'meters', pricePerUnit: 80, notes: 'Airtight closure' },
+      { hardwareId: 'hw-flush-lock', itemName: 'Flush Hook Lock Set', quantityPerUnit: 1, unit: 'pcs', pricePerUnit: 260, notes: 'Center meeting lock' }
+    ],
+    profileList: [
+      { profileCode: 'SY-2T-01', profileName: 'Synchro Top Header Track & Concealer', category: 'Frame', piecesPerWindow: 2 },
+      { profileCode: 'SY-2T-02', profileName: 'Synchronized Heavy Door Stile', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'SY-2T-03', profileName: 'Center Meeting Magnetic Stile', category: 'Interlock', piecesPerWindow: 2 },
+      { profileCode: 'SY-2T-04', profileName: 'Concealed Bottom Guide Floor Channel', category: 'Frame', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Anchor top synchro track to structural lintel. Calibrate cable tension turnbuckle until both doors meet evenly at dead center.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-synchro-4panel-door',
+    name: 'SYNCHRO Quad 4-Panel Center-Meeting Synchronized Door System',
+    description: '4-Panel Synchronized sliding door system: 2 outer fixed panels + 2 center sliding panels linked with synchro drive cable that glide apart simultaneously for massive opening span.',
+    tracks: 2,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Synchro Quad Series',
+    defaultWidthMm: 3600,
+    defaultHeightMm: 2400,
+    minWidthMm: 2200,
+    maxWidthMm: 6000,
+    minHeightMm: 1800,
+    maxHeightMm: 3200,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 50) / 4',
+    shutterHeightFormula: 'H - 75',
+    glassWidthFormula: 'ShutterW - 95',
+    glassHeightFormula: 'ShutterH - 95',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 95,
+    frameDeductionWidthMm: -50,
+    frameDeductionHeightMm: 75,
+    hardwareList: [
+      { hardwareId: 'hw-synchro-quad-kit', itemName: 'Heavy Dual Synchro Drive Cable Mechanism', quantityPerUnit: 1, unit: 'set', pricePerUnit: 1100, notes: 'Synchronized dual direction drive' },
+      { hardwareId: 'hw-soft-dampers', itemName: 'Dual Hydraulic Soft-Close Dampers', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 320, notes: 'Left and right dampers' },
+      { hardwareId: 'hw-steel-roller', itemName: 'Steel Bearing Tandem Rollers (150kg)', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 210, notes: 'For center moving panels' },
+      { hardwareId: 'hw-mortise-multilock', itemName: 'Multi-Point Center Mortise Lock', quantityPerUnit: 1, unit: 'pcs', pricePerUnit: 480, notes: 'Heavy duty security lock' },
+      { hardwareId: 'hw-epdm-heavy', itemName: 'EPDM Acoustic & Weather Gasket', quantityPerUnit: 28, unit: 'meters', pricePerUnit: 25, notes: 'For 10mm toughened glass' }
+    ],
+    profileList: [
+      { profileCode: 'SY-4P-01', profileName: 'Synchro Heavy 2-Track Subframe', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'SY-4P-02', profileName: 'Door Sash Vertical Stile', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'SY-4P-03', profileName: 'Center Meeting Interlock Stile', category: 'Interlock', piecesPerWindow: 2 },
+      { profileCode: 'SY-4P-04', profileName: 'Flush Floor Bottom Track', category: 'Frame', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Mount outer panels as fixed datum references. Test cable sync with center doors before glass installation.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-synchro-telescopic-3t-door',
+    name: 'SYNCHRO-TELESCOPIC 3-Panel Stacking Door System',
+    description: 'Hybrid Synchro-Telescopic door system with proportional 2:1 gear ratio cable drive. Pulling the lead panel simultaneously accelerates the second panel into a synchronized 3-leaf stack.',
+    tracks: 3,
+    systemType: 'Sliding Door',
+    seriesBrand: 'Synchro-Telescopic Hybrid',
+    defaultWidthMm: 3300,
+    defaultHeightMm: 2600,
+    minWidthMm: 1800,
+    maxWidthMm: 5400,
+    minHeightMm: 1800,
+    maxHeightMm: 3200,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 70) / 3',
+    shutterHeightFormula: 'H - 80',
+    glassWidthFormula: 'ShutterW - 100',
+    glassHeightFormula: 'ShutterH - 100',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 100,
+    frameDeductionWidthMm: -70,
+    frameDeductionHeightMm: 80,
+    hardwareList: [
+      { hardwareId: 'hw-synchro-tele-drive', itemName: '2:1 Proportional Synchro Wire Cable Drive', quantityPerUnit: 1, unit: 'set', pricePerUnit: 1250, notes: 'Multi-speed proportional sync' },
+      { hardwareId: 'hw-heavy-rollers', itemName: 'Heavy Tandem Stainless Steel Rollers', quantityPerUnit: 6, unit: 'pcs', pricePerUnit: 180, notes: '2 per panel' },
+      { hardwareId: 'hw-tele-guides', itemName: 'Telescopic Guide Blocks & Interlock Retainers', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 130, notes: 'Smooth stack alignment' },
+      { hardwareId: 'hw-lever-lock', itemName: 'Architectural Lever Mortise Lock', quantityPerUnit: 1, unit: 'pcs', pricePerUnit: 420, notes: 'Front panel security' }
+    ],
+    profileList: [
+      { profileCode: 'ST-3T-01', profileName: '3-Track Base Header Subframe', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'ST-3T-02', profileName: 'Heavy Synchronized Sash Rail', category: 'Shutter', piecesPerWindow: 6 },
+      { profileCode: 'ST-3T-03', profileName: 'Telescopic Overlap Interlock', category: 'Interlock', piecesPerWindow: 4 },
+      { profileCode: 'ST-3T-04', profileName: 'Synchro Cable Enclosure Cover', category: 'Clip', piecesPerWindow: 3 }
+    ],
+    fitterNotes: 'Verify 2:1 pulley cable routing matches top rail schematics. Calibrate soft-dampers at full stack open position.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-synchro-2panel-window',
+    name: 'SYNCHRO 2-Shutter Synchronized Sliding Window System',
+    description: '2-Shutter Synchronized counter-sliding window system with top-track concealed sync pulley. Moving one sash counter-glides the opposite sash for effortless ventilation.',
+    tracks: 2,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Synchro Window Series',
+    defaultWidthMm: 1600,
+    defaultHeightMm: 1200,
+    minWidthMm: 1000,
+    maxWidthMm: 2400,
+    minHeightMm: 600,
+    maxHeightMm: 1600,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 20) / 2',
+    shutterHeightFormula: 'H - 48',
+    glassWidthFormula: 'ShutterW - 68',
+    glassHeightFormula: 'ShutterH - 68',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 68,
+    frameDeductionWidthMm: -20,
+    frameDeductionHeightMm: 48,
+    hardwareList: [
+      { hardwareId: 'hw-win-synchro', itemName: 'Compact Synchro Window Pulley Kit', quantityPerUnit: 1, unit: 'set', pricePerUnit: 480, notes: 'Top-track sync linkage' },
+      { hardwareId: 'hw-nylon-bearings', itemName: 'Precision Ball Bearing Rollers', quantityPerUnit: 4, unit: 'pcs', pricePerUnit: 36, notes: '2 per sash' },
+      { hardwareId: 'hw-center-latch', itemName: 'Touch Lock Center Latch', quantityPerUnit: 1, unit: 'pcs', pricePerUnit: 95, notes: 'Center meeting latch' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Acoustic Wool Strip (6.5mm)', quantityPerUnit: 12, unit: 'meters', pricePerUnit: 12, notes: 'Perimeter seal' }
+    ],
+    profileList: [
+      { profileCode: 'SY-WIN-01', profileName: 'Synchro Window Track (50mm)', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'SY-WIN-02', profileName: 'Synchronized Window Sash Rail', category: 'Shutter', piecesPerWindow: 4 },
+      { profileCode: 'SY-WIN-03', profileName: 'Center Meeting Gasket Profile', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Tension small sync cable with Allen key until both window sashes travel with zero backlash.',
+    isDefaultPreset: true
+  },
+  {
+    id: 'sys-synchro-4panel-window',
+    name: 'SYNCHRO 4-Shutter Bi-Parting Synchronized Window System',
+    description: '4-Shutter Bi-Parting Synchronized window system: 2 outer sashes + 2 synchronized center meeting sashes that part simultaneously for wide-view kitchens and living halls.',
+    tracks: 2,
+    systemType: 'Sliding Window',
+    seriesBrand: 'Synchro Window Quad Series',
+    defaultWidthMm: 2800,
+    defaultHeightMm: 1400,
+    minWidthMm: 1800,
+    maxWidthMm: 4000,
+    minHeightMm: 800,
+    maxHeightMm: 1800,
+    applyToleranceDefault: true,
+    shutterWidthFormula: '(W + 35) / 4',
+    shutterHeightFormula: 'H - 52',
+    glassWidthFormula: 'ShutterW - 72',
+    glassHeightFormula: 'ShutterH - 72',
+    outerFrameWidthFormula: 'W',
+    outerFrameHeightFormula: 'H',
+    glassDeductionConstant: 72,
+    frameDeductionWidthMm: -35,
+    frameDeductionHeightMm: 52,
+    hardwareList: [
+      { hardwareId: 'hw-quad-sync', itemName: 'Dual Direction Synchro Window Mechanism', quantityPerUnit: 1, unit: 'set', pricePerUnit: 680, notes: 'Synchronized bi-parting cable' },
+      { hardwareId: 'hw-win-rollers', itemName: 'Smooth Nylon Double Bearing Rollers', quantityPerUnit: 8, unit: 'pcs', pricePerUnit: 36, notes: '2 per sash' },
+      { hardwareId: 'hw-twin-latch', itemName: 'Twin Center Touch Locks', quantityPerUnit: 2, unit: 'pcs', pricePerUnit: 110, notes: 'Center meeting locks' },
+      { hardwareId: 'hw-wool-pile', itemName: 'Dense Weather Stripping', quantityPerUnit: 20, unit: 'meters', pricePerUnit: 12, notes: 'Between tracks & interlocks' }
+    ],
+    profileList: [
+      { profileCode: 'SY-W4-01', profileName: '2-Track Quad Window Subframe', category: 'Frame', piecesPerWindow: 4 },
+      { profileCode: 'SY-W4-02', profileName: 'Quad Window Sash Rail', category: 'Shutter', piecesPerWindow: 8 },
+      { profileCode: 'SY-W4-03', profileName: 'Center Overlap Interlock', category: 'Interlock', piecesPerWindow: 2 }
+    ],
+    fitterNotes: 'Ensure equal pane alignment before locking wire tensioners. Verify center latch operates with light touch.',
     isDefaultPreset: true
   }
 ];
@@ -961,6 +1196,8 @@ const DEFAULT_SERVER_FABRICATOR_SYSTEMS = [
 app.get('/api/fabricator-systems', async (req, res) => {
   try {
     const rows = await db.all("SELECT json_data FROM fabricator_systems ORDER BY name");
+    
+    // Check if we need to sync preset systems
     if (!rows || rows.length === 0) {
       for (const sys of DEFAULT_SERVER_FABRICATOR_SYSTEMS) {
         await db.run(
@@ -970,7 +1207,25 @@ app.get('/api/fabricator-systems', async (req, res) => {
       }
       return res.json(DEFAULT_SERVER_FABRICATOR_SYSTEMS);
     }
-    const systems = rows.map(r => JSON.parse(r.json_data));
+    
+    // Ensure all default preset systems exist in DB
+    const existingIds = new Set(rows.map(r => {
+      try { return JSON.parse(r.json_data).id; } catch { return null; }
+    }).filter(Boolean));
+
+    let needReload = false;
+    for (const sys of DEFAULT_SERVER_FABRICATOR_SYSTEMS) {
+      if (!existingIds.has(sys.id)) {
+        await db.run(
+          "INSERT INTO fabricator_systems (id, name, description, tracks, system_type, series_brand, json_data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [sys.id, sys.name, sys.description || '', sys.tracks, sys.systemType, sys.seriesBrand || '', JSON.stringify(sys)]
+        );
+        needReload = true;
+      }
+    }
+
+    const finalRows = needReload ? await db.all("SELECT json_data FROM fabricator_systems ORDER BY name") : rows;
+    const systems = finalRows.map(r => JSON.parse(r.json_data));
     res.json(systems);
   } catch (err) {
     console.error("Failed to fetch fabricator systems:", err);

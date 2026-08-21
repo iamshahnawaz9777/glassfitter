@@ -82,6 +82,9 @@ export interface FabricatorSystem {
   hardwareList: CustomSystemHardware[];
   profileList: CustomSystemProfileMapping[];
   
+  defaultImageUrl?: string;
+  imageUrls?: string[];
+
   fitterNotes?: string;
   created_at?: string;
   isDefaultPreset?: boolean;

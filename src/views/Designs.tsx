@@ -16,6 +16,7 @@ import {
   RefreshCw,
   LayoutGrid,
   Sliders,
+  Ruler,
   Layers,
   Palette,
   Info,
@@ -53,7 +54,9 @@ import {
   Bot,
   CheckCircle2,
   AlertTriangle,
-  ShieldCheck
+  ShieldCheck,
+  Upload,
+  Link
 } from 'lucide-react';
 
 interface Hole {
@@ -91,7 +94,7 @@ interface Project {
 }
 
 // Design Data Interface
-interface Design {
+export interface Design {
   id: string;
   projectId?: string;
   name: string;
@@ -178,6 +181,15 @@ interface Design {
   doorFlyScreen?: boolean;
   doorManualNotes?: string;         // free-form extra details
   customHardware?: CustomHardwareItem[]; // Manually added hardware items list
+  reportImages?: ReportImageItem[];      // Attached project / site images for reports & specs
+}
+
+export interface ReportImageItem {
+  id: string;
+  url: string;
+  name?: string;
+  caption?: string;
+  uploadedAt?: string;
 }
 
 export interface CustomHardwareItem {
@@ -341,6 +353,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [selectedProjectId, setSelectedProjectId] = useState<string>(defaultProjId);
   const [isAddingProject, setIsAddingProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('');
+
+  // AI Prompt Synthesizer & Toast State
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [aiPromptInput, setAiPromptInput] = useState<string>('');
+  const [aiSynthesizing, setAiSynthesizing] = useState<boolean>(false);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3500);
+  };
 
   // Profile Series & AI State
   const [profiles, setProfiles] = useState<ProfileSystemSeries[]>(NAKODA_PROFILE_SAMPLES);
@@ -519,7 +543,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'door_type' | 'presets' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('profile');
+  const [activeEditorTab, setActiveEditorTab] = useState<'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('profile');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
@@ -928,6 +952,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Reports state
   const [selectedReportType, setSelectedReportType] = useState<'production' | 'boq' | 'quotation' | 'profile_opt' | 'glass_opt' | 'hardware_list'>('production');
   const [isEditingReport, setIsEditingReport] = useState<boolean>(false);
+  const [reportImageUrlInput, setReportImageUrlInput] = useState<string>('');
+  const [uploadingReportImage, setUploadingReportImage] = useState<boolean>(false);
 
   const saveProjectsToStorage = (updatedProjects: Project[]) => {
     localStorage.setItem(storageProjectsKey, JSON.stringify(updatedProjects));
@@ -1130,36 +1156,288 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     return { ...d, panelConfigs: configs };
   };
 
+  // Synchronize design screen geometry, dimensions, tracks, and formulas with the selected Fabricator System
+  const applySystemToDesign = (matched: FabricatorSystem, targetDesign?: Design) => {
+    setSelectedFabricatorSystem(matched);
+    localStorage.setItem(storageFabSysKey, matched.id);
+
+    let preset: Design['preset'] = 'sliding-2';
+    const nameLower = (matched.name + ' ' + (matched.seriesBrand || '')).toLowerCase();
+    if (matched.tracks === 1) {
+      preset = 'fixed-1';
+    } else if (matched.tracks === 2) {
+      preset = nameLower.includes('synchro') && (nameLower.includes('4-panel') || nameLower.includes('4-shutter') || nameLower.includes('quad'))
+        ? 'sliding-center-open-2'
+        : 'sliding-2';
+    } else if (matched.tracks === 3) {
+      preset = nameLower.includes('telescopic') ? 'telescopic-3' : 'sliding-3';
+    } else if (matched.tracks === 4) {
+      preset = nameLower.includes('telescopic') ? 'telescopic-4' : 'sliding-4';
+    }
+
+    const newWidth = matched.defaultWidthMm || (matched.systemType === 'Sliding Door' ? 2400 : 1500);
+    const newHeight = matched.defaultHeightMm || (matched.systemType === 'Sliding Door' ? 2100 : 1200);
+    const newType: 'door' | 'window' = matched.systemType === 'Sliding Door' ? 'door' : 'window';
+
+    const current = targetDesign || editingDesign;
+    if (current) {
+      const updatedProps: Partial<Design> = {
+        fabricatorSystemId: matched.id,
+        series: matched.name,
+        seriesBrand: matched.seriesBrand || matched.name,
+        tracks: matched.tracks,
+        preset: preset,
+        type: newType,
+        width: newWidth,
+        height: newHeight,
+        depth: matched.tracks >= 3 ? 50 : 40,
+        profileWidth: matched.tracks >= 3 ? 50 : 30,
+        paneWidthMode: 'auto',
+        customPaneWidths: undefined,
+        panelConfigs: undefined,
+        seriesList: [matched.name]
+      };
+
+      let updatedDesignWithConfig = ensurePanelConfigs({
+        ...current,
+        ...updatedProps
+      } as Design);
+      updatedDesignWithConfig.price = calculatePrice(updatedDesignWithConfig);
+
+      setEditingDesign(updatedDesignWithConfig);
+      saveDesignsToStorage(designs.map(item => item.id === current.id ? updatedDesignWithConfig : item));
+    }
+
+    showToast(`⚡ Synchronized: ${matched.name} (${newWidth} × ${newHeight} mm)`);
+  };
+
   const handleCreateNew = () => {
+    const sys = selectedFabricatorSystem || fabricatorSystems[0];
+    const initialWidth = sys?.defaultWidthMm || (isAiMode ? 2100 : 1800);
+    const initialHeight = sys?.defaultHeightMm || (isAiMode ? 1500 : 2100);
+    const initialType: 'door' | 'window' = sys ? (sys.systemType === 'Sliding Door' ? 'door' : 'window') : (isAiMode ? 'window' : 'door');
+    const initialTracks = sys?.tracks || (isAiMode ? 3 : 2);
+
+    let preset: Design['preset'] = 'sliding-2';
+    const nameLower = sys ? (sys.name + ' ' + (sys.seriesBrand || '')).toLowerCase() : '';
+    if (initialTracks === 1) preset = 'fixed-1';
+    else if (initialTracks === 2) preset = nameLower.includes('synchro') && (nameLower.includes('4') || nameLower.includes('quad')) ? 'sliding-center-open-2' : 'sliding-2';
+    else if (initialTracks === 3) preset = nameLower.includes('telescopic') ? 'telescopic-3' : 'sliding-3';
+    else if (initialTracks === 4) preset = nameLower.includes('telescopic') ? 'telescopic-4' : 'sliding-4';
+
     let newDesign: Design = {
-      id: `des-${Math.random().toString(36).substr(2, 9)}`,
-      projectId: selectedProjectId || 'proj-default',
-      name: `Design ${designs.length + 1}`,
-      location: 'Living Room',
+      id: `des-${isAiMode ? 'ai-' : ''}${Math.random().toString(36).substr(2, 9)}`,
+      projectId: selectedProjectId || defaultProjId,
+      name: isAiMode ? `AI Smart ${sys?.name || 'Design'} ${designs.length + 1}` : `${sys?.name || 'Design'} ${designs.length + 1}`,
+      location: isAiMode ? 'Patio Enclosure' : 'Living Room',
       qty: 1,
-      type: 'door',
-      preset: 'sliding-2',
-      series: 'ALUCOAT 30MM REGULAR SLIDING SERIES',
-      seriesList: ['ALUCOAT 30MM REGULAR SLIDING SERIES'],
-      glass: '8 MM CLEAR TOUGHENED',
-      width: 1800,
-      height: 2100,
-      depth: 40,
-      profileWidth: 50,
-      color: '#1e293b',
-      colorName: 'Charcoal',
+      type: initialType,
+      preset: preset,
+      series: sys?.name || 'ALUCOAT 30MM REGULAR SLIDING SERIES',
+      seriesBrand: sys?.seriesBrand || sys?.name,
+      fabricatorSystemId: sys?.id,
+      seriesList: [sys?.name || 'ALUCOAT 30MM REGULAR SLIDING SERIES'],
+      glass: isAiMode ? '5 MM BLACK GLASS' : '8 MM CLEAR TOUGHENED',
+      width: initialWidth,
+      height: initialHeight,
+      depth: initialTracks >= 3 ? 50 : 40,
+      profileWidth: initialTracks >= 3 ? 50 : 30,
+      color: isAiMode ? '#0f172a' : '#1e293b',
+      colorName: isAiMode ? 'Midnight Obsidian' : 'Charcoal',
       floorAperture: 900,
-      tracks: 2,
-      price: 24500.00,
+      tracks: initialTracks,
+      price: isAiMode ? 21500.00 : 24500.00,
       paneWidthMode: 'auto'
     };
     newDesign = ensurePanelConfigs(newDesign);
+    newDesign.price = calculatePrice(newDesign);
     setEditingDesign(newDesign);
     setRenameName(newDesign.name);
     setRenameLocation(newDesign.location);
     setRenameQty(newDesign.qty);
     setPanelDisplacement(0);
     setZoomLevel(100);
+    if (isAiMode) {
+      setActiveEditorTab('ai_render');
+    } else {
+      setActiveEditorTab('profile');
+    }
+  };
+
+  const handleSynthesizeAiDesign = (promptText: string) => {
+    if (!promptText.trim()) return;
+    setAiSynthesizing(true);
+    const text = promptText.toLowerCase();
+
+    // Extract dimensions e.g. 2400x2100 or 1800 x 1200 or 2400 width
+    let w = 2100;
+    let h = 1800;
+    const dimMatch = text.match(/(\d{3,4})\s*(?:x|\*|by|×)\s*(\d{3,4})/i);
+    if (dimMatch) {
+      w = parseInt(dimMatch[1]);
+      h = parseInt(dimMatch[2]);
+    } else {
+      const wMatch = text.match(/width\s*(\d{3,4})/i);
+      const hMatch = text.match(/height\s*(\d{3,4})/i);
+      if (wMatch) w = parseInt(wMatch[1]);
+      if (hMatch) h = parseInt(hMatch[1]);
+    }
+
+    // Determine type
+    const isDoor = text.includes('door') || text.includes('patio') || text.includes('entry') || text.includes('terrace') || h >= 2000;
+    const type: 'door' | 'window' = isDoor ? 'door' : 'window';
+
+    // Determine tracks and preset
+    let tracks = 2;
+    let preset = 'sliding-2';
+    if (text.includes('4 track') || text.includes('4-track') || text.includes('telescopic') || text.includes('4 panel') || text.includes('4 sash')) {
+      tracks = 4;
+      preset = text.includes('telescopic') ? 'telescopic-4' : 'sliding-4';
+    } else if (text.includes('3 track') || text.includes('3-track') || text.includes('3 panel') || text.includes('3 sash')) {
+      tracks = 3;
+      preset = 'sliding-3';
+    } else if (text.includes('center open') || text.includes('french')) {
+      tracks = 4;
+      preset = 'sliding-center-open-2';
+    } else if (text.includes('fixed') || text.includes('single')) {
+      tracks = 1;
+      preset = 'fixed-1';
+    }
+
+    // Find best matching fabricator system
+    const matchedSys = fabricatorSystems.find(s => {
+      const sName = s.name.toLowerCase();
+      if (text.includes('telescopic') && sName.includes('telescopic') && s.tracks === tracks) return true;
+      if (text.includes('synchro') && sName.includes('synchro') && s.tracks === tracks) return true;
+      if (text.includes('4516') && sName.includes('4516')) return true;
+      return s.tracks === tracks && ((isDoor && s.systemType === 'Sliding Door') || (!isDoor && s.systemType === 'Sliding Window'));
+    }) || selectedFabricatorSystem || fabricatorSystems[0];
+
+    if (matchedSys && !dimMatch) {
+      w = matchedSys.defaultWidthMm || w;
+      h = matchedSys.defaultHeightMm || h;
+    }
+
+    // Determine glass
+    let glass = '8 MM CLEAR TOUGHENED';
+    if (text.includes('black') || text.includes('dark')) glass = '5 MM BLACK GLASS';
+    else if (text.includes('10mm') || text.includes('10 mm')) glass = '10MM CLEAR TOUGHENED';
+    else if (text.includes('12mm') || text.includes('12 mm')) glass = '12MM TOUGHENED GLASS';
+    else if (text.includes('frosted')) glass = '6MM FROSTED GLASS';
+    else if (text.includes('tinted') || text.includes('bronze')) glass = '6MM BRONZE TINT GLASS';
+    else if (text.includes('dgu') || text.includes('acoustic') || text.includes('soundproof')) glass = '24MM DGU (6+12A+6) ACOUSTIC';
+
+    // Determine color
+    let color = '#1e293b';
+    let colorName = 'Charcoal';
+    if (text.includes('titanium') || text.includes('slate')) { color = '#334155'; colorName = 'Titanium Slate'; }
+    else if (text.includes('obsidian') || text.includes('black')) { color = '#0f172a'; colorName = 'Midnight Obsidian'; }
+    else if (text.includes('silver') || text.includes('anodized')) { color = '#cbd5e1'; colorName = 'Silver Anodized'; }
+    else if (text.includes('bronze') || text.includes('champagne')) { color = '#78350f'; colorName = 'Royal Bronze'; }
+    else if (text.includes('white')) { color = '#f8fafc'; colorName = 'Pure White'; }
+
+    let location = 'Living Room Balcony';
+    if (text.includes('master') || text.includes('bedroom')) location = 'Master Suite Terrace';
+    else if (text.includes('office')) location = 'Executive Office Partition';
+    else if (text.includes('kitchen')) location = 'Kitchen Deck';
+    else if (text.includes('patio')) location = 'Patio Enclosure';
+
+    let synthesizedDesign: Design = {
+      id: `ai-des-${Math.random().toString(36).substr(2, 9)}`,
+      projectId: selectedProjectId || defaultProjId,
+      name: `AI Synthesized ${matchedSys ? matchedSys.name : preset.toUpperCase()} (${w}x${h})`,
+      location,
+      qty: 1,
+      type,
+      preset,
+      series: matchedSys ? matchedSys.name : (tracks >= 3 ? 'NAKODA 30MM HEAVY SLIDING SERIES' : 'ALUCOAT 30MM REGULAR SLIDING SERIES'),
+      seriesBrand: matchedSys ? (matchedSys.seriesBrand || matchedSys.name) : undefined,
+      fabricatorSystemId: matchedSys ? matchedSys.id : undefined,
+      seriesList: [matchedSys ? matchedSys.name : (tracks >= 3 ? 'NAKODA 30MM HEAVY SLIDING SERIES' : 'ALUCOAT 30MM REGULAR SLIDING SERIES')],
+      glass,
+      width: w,
+      height: h,
+      depth: tracks >= 3 ? 50 : 40,
+      profileWidth: tracks >= 3 ? 50 : 30,
+      color,
+      colorName,
+      floorAperture: 900,
+      tracks,
+      price: 0,
+      paneWidthMode: 'auto'
+    };
+
+    synthesizedDesign = ensurePanelConfigs(synthesizedDesign);
+    synthesizedDesign.price = calculatePrice(synthesizedDesign);
+
+    const updatedDesigns = [synthesizedDesign, ...designs];
+    saveDesignsToStorage(updatedDesigns);
+    setEditingDesign(synthesizedDesign);
+    setRenameName(synthesizedDesign.name);
+    setRenameLocation(synthesizedDesign.location);
+    setRenameQty(synthesizedDesign.qty);
+    setPanelDisplacement(0);
+    setZoomLevel(100);
+    setActiveEditorTab('ai_render');
+    setAiSynthesizing(false);
+    setAiPromptInput('');
+    if (matchedSys) setSelectedFabricatorSystem(matchedSys);
+    showToast(`✨ AI Design synthesized successfully: ${synthesizedDesign.name}`);
+  };
+
+  const handleTransferToOtherStudio = (d: Design, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (isAiMode) {
+      // Export from AI Studio to CAD Designs Studio
+      try {
+        const targetProjKey = 'wt_projects';
+        const targetDesKey = 'wt_designs';
+        const rawProjs = localStorage.getItem(targetProjKey);
+        const targetProjs: Project[] = rawProjs ? JSON.parse(rawProjs) : [{ id: 'proj-default', name: 'Default Project', createdAt: new Date().toISOString() }];
+        const targetProjId = targetProjs[0]?.id || 'proj-default';
+
+        const rawDesigns = localStorage.getItem(targetDesKey);
+        const targetDesigns: Design[] = rawDesigns ? JSON.parse(rawDesigns) : [];
+
+        const cloned: Design = {
+          ...d,
+          id: `des-cad-${Math.random().toString(36).substr(2, 9)}`,
+          projectId: targetProjId,
+          name: `${d.name} (from AI Studio)`
+        };
+
+        const updated = [cloned, ...targetDesigns];
+        localStorage.setItem(targetDesKey, JSON.stringify(updated));
+        showToast(`📤 Exported "${d.name}" to CAD Designs Studio! Switch to Designs Studio tab to view it.`);
+      } catch (err: any) {
+        showToast(`Failed to export to CAD Studio: ${err.message}`);
+      }
+    } else {
+      // Export from CAD Designs Studio to AI Design Studio
+      try {
+        const targetProjKey = 'wt_ai_projects';
+        const targetDesKey = 'wt_ai_designs';
+        const rawProjs = localStorage.getItem(targetProjKey);
+        const targetProjs: Project[] = rawProjs ? JSON.parse(rawProjs) : [{ id: 'proj-ai-default', name: 'AI Studio Workspace', createdAt: new Date().toISOString() }];
+        const targetProjId = targetProjs[0]?.id || 'proj-ai-default';
+
+        const rawDesigns = localStorage.getItem(targetDesKey);
+        const targetDesigns: Design[] = rawDesigns ? JSON.parse(rawDesigns) : [];
+
+        const cloned: Design = {
+          ...d,
+          id: `ai-des-${Math.random().toString(36).substr(2, 9)}`,
+          projectId: targetProjId,
+          name: `${d.name} (from CAD Studio)`
+        };
+
+        const updated = [cloned, ...targetDesigns];
+        localStorage.setItem(targetDesKey, JSON.stringify(updated));
+        showToast(`🤖 Exported "${d.name}" to AI Design Studio! Switch to AI Design Studio tab for AI Review & 3D Render.`);
+      } catch (err: any) {
+        showToast(`Failed to export to AI Studio: ${err.message}`);
+      }
+    }
   };
 
   const handleEditDesign = (design: Design) => {
@@ -1169,6 +1447,22 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         ? designWithConfigs.series.split(', ').map(s => s.trim())
         : ['ALUCOAT 30MM REGULAR SLIDING SERIES'];
     }
+
+    // Synchronize selectedFabricatorSystem if design has fabricatorSystemId or matches series
+    if (designWithConfigs.fabricatorSystemId) {
+      const matched = fabricatorSystems.find(s => s.id === designWithConfigs.fabricatorSystemId);
+      if (matched) {
+        setSelectedFabricatorSystem(matched);
+        localStorage.setItem(storageFabSysKey, matched.id);
+      }
+    } else if (designWithConfigs.series) {
+      const matched = fabricatorSystems.find(s => s.name.toLowerCase() === designWithConfigs.series.toLowerCase() || (s.seriesBrand && s.seriesBrand.toLowerCase() === designWithConfigs.series.toLowerCase()));
+      if (matched) {
+        setSelectedFabricatorSystem(matched);
+        localStorage.setItem(storageFabSysKey, matched.id);
+      }
+    }
+
     setEditingDesign(designWithConfigs);
     setRenameName(designWithConfigs.name);
     setRenameLocation(designWithConfigs.location);
@@ -3160,6 +3454,77 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     return { technicals, profiles, hardware, glazing, quotation: defaultQuotation };
   };
 
+  // Handlers for Uploading and Managing Report Images
+  const handleReportImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!editingDesign) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setUploadingReportImage(true);
+    const existingImages: ReportImageItem[] = editingDesign.reportImages || [];
+    const newImages: ReportImageItem[] = [];
+    let pendingCount = files.length;
+
+    Array.from(files).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const result = event.target?.result as string;
+        if (result) {
+          newImages.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+            url: result,
+            name: file.name,
+            caption: file.name.replace(/\.[^/.]+$/, ''),
+            uploadedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+          });
+        }
+        pendingCount--;
+        if (pendingCount === 0) {
+          updateProperty('reportImages', [...existingImages, ...newImages]);
+          setUploadingReportImage(false);
+        }
+      };
+      reader.onerror = () => {
+        pendingCount--;
+        if (pendingCount === 0) {
+          if (newImages.length > 0) {
+            updateProperty('reportImages', [...existingImages, ...newImages]);
+          }
+          setUploadingReportImage(false);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    if (e.target) e.target.value = '';
+  };
+
+  const handleAddReportImageUrl = () => {
+    if (!editingDesign || !reportImageUrlInput.trim()) return;
+    const existingImages: ReportImageItem[] = editingDesign.reportImages || [];
+    const newImg: ReportImageItem = {
+      id: `img-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      url: reportImageUrlInput.trim(),
+      name: 'Linked Image URL',
+      caption: 'Attached Image Reference',
+      uploadedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    };
+    updateProperty('reportImages', [...existingImages, newImg]);
+    setReportImageUrlInput('');
+  };
+
+  const handleDeleteReportImage = (imgId: string) => {
+    if (!editingDesign) return;
+    const existingImages: ReportImageItem[] = editingDesign.reportImages || [];
+    updateProperty('reportImages', existingImages.filter(img => img.id !== imgId));
+  };
+
+  const handleUpdateReportImageCaption = (imgId: string, caption: string) => {
+    if (!editingDesign) return;
+    const existingImages: ReportImageItem[] = editingDesign.reportImages || [];
+    updateProperty('reportImages', existingImages.map(img => img.id === imgId ? { ...img, caption } : img));
+  };
+
   // Helper to handle reports print function
   const triggerPrint = () => {
     window.print();
@@ -3876,6 +4241,13 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             #printable-report svg [stroke="#e2e8f0"] {
               stroke: #475569 !important;
             }
+
+            /* Ensure attached report images print sharp without breaking pages */
+            #printable-report img {
+              max-height: 220px !important;
+              object-fit: contain !important;
+              page-break-inside: avoid !important;
+            }
           }
         `}</style>
 
@@ -3976,6 +4348,100 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </div>
           </div>
         </div>
+
+        {/* 3.5 System Technical Reference & Elevation Images */}
+        {(() => {
+          const activeReportSys = fabricatorSystems.find(s => s.id === (d as any).fabricatorSystemId || s.name === d.series || s.seriesBrand === d.series) || selectedFabricatorSystem;
+          const sysImages = activeReportSys?.imageUrls && activeReportSys.imageUrls.length > 0 
+            ? activeReportSys.imageUrls 
+            : activeReportSys?.defaultImageUrl 
+              ? [activeReportSys.defaultImageUrl] 
+              : [];
+
+          if (sysImages.length === 0) return null;
+
+          return (
+            <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                  <span className="text-indigo-600">📐</span> System Architectural Reference &amp; Elevation Blueprints
+                </h3>
+                <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
+                  System: {activeReportSys?.name || d.series}
+                </span>
+              </div>
+              
+              <div className={`grid gap-3 ${sysImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : sysImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
+                {sysImages.map((imgUrl, imgIdx) => (
+                  <div key={imgIdx} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
+                    <div className="h-36 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
+                      <img
+                        src={imgUrl}
+                        alt={`System blueprint reference ${imgIdx + 1}`}
+                        className="max-h-full max-w-full object-contain rounded"
+                      />
+                    </div>
+                    <div className="p-1.5 bg-slate-50 border-t border-slate-100 text-center flex items-center justify-between px-2.5">
+                      <span className="text-[9px] font-semibold text-slate-600 truncate">
+                        {imgIdx === 0 ? '⭐ Primary Elevation Profile' : `Technical Reference #${imgIdx + 1}`}
+                      </span>
+                      <span className="text-[8px] font-mono text-slate-400 uppercase font-bold">
+                        {imgIdx === 0 ? 'Default Hero' : 'Detail View'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* 3.6 Attached Project Reference & Site Images (Custom User Uploaded) */}
+        {d.reportImages && d.reportImages.length > 0 && (
+          <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                <span className="text-indigo-600">📸</span> Attached Project Reference &amp; Site Photos
+              </h3>
+              <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
+                {d.reportImages.length} {d.reportImages.length === 1 ? 'Attachment' : 'Attachments'}
+              </span>
+            </div>
+
+            <div className={`grid gap-3 ${d.reportImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : d.reportImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
+              {d.reportImages.map((img, imgIdx) => (
+                <div key={img.id || imgIdx} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
+                  <div className="h-40 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
+                    <img
+                      src={img.url}
+                      alt={img.caption || `Attached project image ${imgIdx + 1}`}
+                      className="max-h-full max-w-full object-contain rounded"
+                    />
+                  </div>
+                  <div className="p-2 bg-slate-50 border-t border-slate-100 flex flex-col gap-1 px-3">
+                    {isEditingReport ? (
+                      <input
+                        type="text"
+                        value={img.caption || ''}
+                        placeholder="Image caption..."
+                        onChange={(e) => handleUpdateReportImageCaption(img.id, e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded px-1.5 py-0.5 text-[10px] text-slate-800 focus:outline-none"
+                      />
+                    ) : (
+                      <span className="text-[10px] font-bold text-slate-800 truncate">
+                        {img.caption || `Image #${imgIdx + 1}`}
+                      </span>
+                    )}
+                    <div className="flex items-center justify-between text-[8px] font-mono text-slate-400">
+                      <span className="truncate max-w-[140px]">{img.name || `Attachment ${imgIdx + 1}`}</span>
+                      {img.uploadedAt && <span>{img.uploadedAt}</span>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* 4. Production/Quotation Tables based on selected type */}
         {selectedReportType === 'quotation' ? (
@@ -4908,35 +5374,41 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 {isAiMode ? (
                   <>
                     <span className="text-indigo-400">🤖</span> AI Design Studio Workspace
-                    <span className="text-[10px] bg-gradient-to-r from-indigo-500/20 to-purple-500/20 text-indigo-300 border border-indigo-500/40 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-indigo-400 animate-pulse" /> AI Studio
+                    <span className="text-[10px] bg-gradient-to-r from-indigo-500/20 to-purple-500/20 text-indigo-300 border border-indigo-500/40 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1 shadow-sm">
+                      <Sparkles className="w-3 h-3 text-indigo-400 animate-pulse" /> AI Studio Active
                     </span>
                   </>
                 ) : (
                   <>
-                    <span>📐</span> Design Studio Workspace
+                    <span className="text-cyan-400">📐</span> CAD Designs Studio Workspace
+                    <span className="text-[10px] bg-cyan-950/60 text-cyan-300 border border-cyan-700/50 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1">
+                      <Sliders className="w-3 h-3 text-cyan-400" /> Precision CAD Mode
+                    </span>
                   </>
                 )}
               </h1>
               <p className="text-slate-400 text-xs mt-1">
                 {isAiMode
-                  ? 'AI-powered architectural glass & aluminum door/window design generator, reviewer, and simulator. Separate AI workspace.'
-                  : 'Design custom door & window aluminum profile frames, tracks, and pane subdivisions.'}
+                  ? 'Independent AI-powered architectural studio. Synthesize smart windows/doors from natural language prompts, audit formula clearances with AI, and generate photorealistic 3D room renders.'
+                  : 'Independent CAD/CAM fabrication workbench. Precision millimetric drafting, profile extrusion deductions, manual hardware BOMs, BOQ quotation reports, and glass optimization.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {/* Profile System Dynamic Selector */}
-              <div className="flex items-center gap-2 bg-slate-950/80 p-1.5 px-3 rounded-xl border border-slate-800">
+              {/* Profile / Fabricator System Dynamic Selector */}
+              <div className="flex items-center gap-2 bg-slate-950/80 p-1.5 px-3 rounded-xl border border-slate-800 shadow-inner">
                 <label className="text-xs font-semibold text-slate-400">Profile System:</label>
                 <select
-                  value={selectedProfile.id}
-                  onChange={(e) => setSelectedProfile(profiles.find(p => p.id === e.target.value) || profiles[0])}
-                  className="bg-slate-900 text-white text-xs font-semibold p-1.5 rounded-lg border border-slate-700 outline-none focus:ring-1 focus:ring-purple-500"
+                  value={selectedFabricatorSystem?.id || ''}
+                  onChange={(e) => {
+                    const matched = fabricatorSystems.find(s => s.id === e.target.value);
+                    if (matched) applySystemToDesign(matched);
+                  }}
+                  className="bg-slate-900 text-white text-xs font-semibold p-1.5 rounded-lg border border-slate-700 outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer max-w-[260px] truncate"
                 >
-                  {profiles.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.seriesName} ({p.seriesCode})
+                  {fabricatorSystems.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.tracks}T | {s.defaultWidthMm}x{s.defaultHeightMm}mm)
                     </option>
                   ))}
                 </select>
@@ -4954,9 +5426,13 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
               <button
                 onClick={handleCreateNew}
-                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-medium text-xs rounded-xl shadow-lg shadow-indigo-600/15 transition-all cursor-pointer"
+                className={`flex items-center gap-2 px-4 py-2.5 active:scale-95 text-white font-medium text-xs rounded-xl shadow-lg transition-all cursor-pointer ${
+                  isAiMode 
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-indigo-600/20' 
+                    : 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-600/20'
+                }`}
               >
-                <Plus className="w-4 h-4" /> Create Design
+                <Plus className="w-4 h-4" /> {isAiMode ? 'Create AI Design' : 'Create CAD Design'}
               </button>
 
               {/* Full Screen Toggle Button for Designs Studio */}
@@ -4979,6 +5455,113 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               )}
             </div>
           </div>
+
+          {/* AI DESIGN SYNTHESIS TOOLBAR (Exclusive for AI Design Studio) */}
+          {isAiMode && (
+            <div className="bg-gradient-to-r from-indigo-950/50 via-purple-950/40 to-slate-950 border border-indigo-500/30 rounded-3xl p-5 shadow-2xl space-y-4 relative overflow-hidden">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/40 shadow-inner">
+                    <Sparkles className="w-5 h-5 animate-pulse" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      AI Prompt-to-Design Synthesis Engine
+                      <span className="text-[10px] bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full font-mono font-semibold">Auto Engine</span>
+                    </h3>
+                    <p className="text-xs text-slate-400">Describe any custom window, sliding door, or architectural glass partition to generate it in seconds.</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-indigo-300/80 bg-indigo-950/60 px-3 py-1.5 rounded-xl border border-indigo-800/50">
+                  <Bot className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Workspace: <strong className="text-indigo-200">Isolated AI Store</strong></span>
+                </div>
+              </div>
+
+              {/* Input bar */}
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                <div className="relative flex-1 w-full">
+                  <input
+                    type="text"
+                    value={aiPromptInput}
+                    onChange={(e) => setAiPromptInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSynthesizeAiDesign(aiPromptInput);
+                    }}
+                    placeholder="e.g. 4-track telescopic patio sliding door 2400x2100 with 10mm toughened glass in Titanium Slate..."
+                    className="w-full bg-slate-950/90 border border-indigo-500/40 rounded-2xl px-4 py-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400 shadow-inner"
+                  />
+                  {aiPromptInput && (
+                    <button
+                      onClick={() => setAiPromptInput('')}
+                      className="absolute right-3 top-3 text-slate-500 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  onClick={() => handleSynthesizeAiDesign(aiPromptInput)}
+                  disabled={aiSynthesizing || !aiPromptInput.trim()}
+                  className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 active:scale-95 text-white font-bold text-xs rounded-2xl shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {aiSynthesizing ? 'Synthesizing...' : '⚡ Synthesize AI Design'}
+                </button>
+              </div>
+
+              {/* Quick suggestion pills */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[11px] font-semibold text-slate-400">Quick AI Presets:</span>
+                {[
+                  '🌟 4-Track Telescopic Villa Door (2400x2100)',
+                  '🌿 3-Track Patio with SS Mesh (2100x1800)',
+                  '🏢 Soundproof 2-Track Office Slider (1800x1500)',
+                  '🚪 Commercial Double Glass Swing Door (2000x2400)',
+                  '🏡 Slim Fixed Glazing Skylight (1500x900)'
+                ].map((pill, i) => (
+                  <button
+                    key={i}
+                    onClick={() => handleSynthesizeAiDesign(pill)}
+                    className="text-[10px] bg-slate-900/80 hover:bg-indigo-900/40 text-slate-300 hover:text-indigo-200 border border-slate-800 hover:border-indigo-500/50 px-2.5 py-1 rounded-xl transition-all cursor-pointer active:scale-95"
+                  >
+                    {pill}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* CAD STUDIO WORKBENCH BANNER (Exclusive for Standard Designs Studio) */}
+          {!isAiMode && (
+            <div className="bg-gradient-to-r from-cyan-950/30 via-slate-950 to-slate-900 border border-cyan-800/40 rounded-3xl p-4 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
+                  <Ruler className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    CAD/CAM Engineering & Store Studio
+                    <span className="text-[10px] bg-cyan-500/20 text-cyan-300 px-2 py-0.5 rounded-full font-mono font-semibold">Standard CAD</span>
+                  </h3>
+                  <p className="text-xs text-slate-400">Manual section diagrams, fabrication deductions, cutting sheet optimizer, and BOQ invoices.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-800">
+                  Total CAD Designs: <strong className="text-cyan-400">{designs.length}</strong>
+                </span>
+                <button
+                  onClick={handleCreateNew}
+                  className="px-3.5 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded-xl text-xs font-semibold cursor-pointer transition-all active:scale-95"
+                >
+                  + New CAD Layout
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* AI Recommendation Output Card */}
           {aiRecommendation && (
@@ -5191,40 +5774,83 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </div>
 
                     {/* Card Footer Actions */}
-                    <div className="grid grid-cols-4 border-t border-slate-900 text-[10px]">
+                    <div className="grid grid-cols-5 border-t border-slate-900 text-[10px]">
                       <button
                         onClick={() => handleEditDesign(d)}
                         className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                        title="Edit Design Layout"
+                        title={isAiMode ? "Open in AI Studio Editor" : "Edit CAD Layout"}
                       >
-                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                        <Edit3 className="w-3 h-3" /> Edit
                       </button>
-                      <button
-                        onClick={() => {
-                          handleEditDesign(d);
-                          setActiveEditorTab('glass_opt');
-                        }}
-                        className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                        title="Optimize Glass Cutting"
-                      >
-                        <Scissors className="w-3.5 h-3.5" /> Cut
-                      </button>
-                      <button
-                        onClick={() => {
-                          handleEditDesign(d);
-                          setActiveEditorTab('ai_render');
-                        }}
-                        className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
-                        title="AI Fitter Reviewer"
-                      >
-                        <Bot className="w-3.5 h-3.5" /> AI Review
-                      </button>
+
+                      {isAiMode ? (
+                        <>
+                          <button
+                            onClick={() => {
+                              handleEditDesign(d);
+                              setActiveEditorTab('ai_render');
+                            }}
+                            className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="AI Fitter Engineering Audit"
+                          >
+                            <Bot className="w-3 h-3 text-indigo-400" /> Audit
+                          </button>
+                          <button
+                            onClick={() => {
+                              handleEditDesign(d);
+                              setActiveEditorTab('ai_render');
+                            }}
+                            className="py-3 font-semibold text-purple-400 hover:text-purple-300 hover:bg-purple-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="AI 3D Room Render"
+                          >
+                            <Sparkles className="w-3 h-3 text-purple-400" /> 3D Scene
+                          </button>
+                          <button
+                            onClick={(e) => handleTransferToOtherStudio(d, e)}
+                            className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="Copy design to CAD Designs Studio"
+                          >
+                            <ArrowRight className="w-3 h-3" /> To CAD
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => {
+                              handleEditDesign(d);
+                              setActiveEditorTab('glass_opt');
+                            }}
+                            className="py-3 font-semibold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-950/20 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="Optimize Glass Cutting"
+                          >
+                            <Scissors className="w-3 h-3" /> Cut
+                          </button>
+                          <button
+                            onClick={() => {
+                              handleEditDesign(d);
+                              setActiveEditorTab('reports');
+                            }}
+                            className="py-3 font-semibold text-slate-400 hover:text-white hover:bg-slate-900/60 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="BOQ & Invoices"
+                          >
+                            <FileText className="w-3 h-3" /> BOQ
+                          </button>
+                          <button
+                            onClick={(e) => handleTransferToOtherStudio(d, e)}
+                            className="py-3 font-bold text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition-all border-r border-slate-900 flex items-center justify-center gap-1 cursor-pointer"
+                            title="Send to AI Design Studio for AI Audit & 3D Render"
+                          >
+                            <Bot className="w-3 h-3" /> To AI
+                          </button>
+                        </>
+                      )}
+
                       <button
                         onClick={(e) => handleDeleteDesign(d.id, e)}
                         className="py-3 font-semibold text-red-500/70 hover:text-red-400 hover:bg-red-500/5 transition-all flex items-center justify-center gap-1 cursor-pointer"
                         title="Delete Design"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Delete
+                        <Trash2 className="w-3 h-3" /> Del
                       </button>
                     </div>
 
@@ -5314,18 +5940,72 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </>
                   )}
                 </div>
-                <p className="text-xs text-slate-500 font-medium mt-1">
-                  Active System Profile Editor Workspace
-                </p>
+                <div className="flex items-center gap-2 mt-1">
+                  {isAiMode ? (
+                    <span className="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-md font-semibold flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-indigo-400" /> AI Studio Workspace
+                    </span>
+                  ) : (
+                    <span className="text-xs bg-cyan-950/80 text-cyan-300 border border-cyan-700/40 px-2 py-0.5 rounded-md font-semibold flex items-center gap-1">
+                      <Sliders className="w-3 h-3 text-cyan-400" /> CAD CAM Precision Studio
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-500">|</span>
+                  <span className="text-xs text-slate-400 font-mono">
+                    {isAiMode ? 'Isolated AI Designs & Formulas' : 'Precision Drafting & Fabrication BOM'}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Save & Close Actions */}
-            <div className="flex items-center gap-3">
+            {/* Save & Close Actions & System Selector */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Active Profile System Selector inside Editor */}
+              <div className="flex items-center gap-1.5 bg-slate-950/90 px-3 py-1.5 rounded-xl border border-indigo-500/40 shadow-inner">
+                <label className="text-[11px] font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-1">
+                  <span>⚙️ System:</span>
+                </label>
+                <select
+                  value={selectedFabricatorSystem?.id || editingDesign.fabricatorSystemId || ''}
+                  onChange={(e) => {
+                    const matched = fabricatorSystems.find(s => s.id === e.target.value);
+                    if (matched) applySystemToDesign(matched);
+                  }}
+                  className="bg-slate-900 text-white text-xs font-semibold px-2 py-1 rounded-lg border border-slate-700 outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer max-w-[240px] truncate"
+                >
+                  {fabricatorSystems.map(sys => (
+                    <option key={sys.id} value={sys.id}>
+                      {sys.name} ({sys.tracks}T | {sys.defaultWidthMm}x{sys.defaultHeightMm}mm)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Cross-studio copy button */}
+              <button
+                onClick={() => handleTransferToOtherStudio(editingDesign)}
+                className={`flex items-center gap-1.5 px-3 py-2 border rounded-xl text-xs font-semibold transition-all cursor-pointer active:scale-95 ${
+                  isAiMode
+                    ? 'bg-cyan-950/40 hover:bg-cyan-900/50 text-cyan-300 border-cyan-700/50'
+                    : 'bg-indigo-950/40 hover:bg-indigo-900/50 text-indigo-300 border-indigo-700/50'
+                }`}
+                title={isAiMode ? "Export this design to standard CAD Studio" : "Send this design to AI Design Studio for AI Review"}
+              >
+                {isAiMode ? (
+                  <>
+                    <ArrowRight className="w-3.5 h-3.5 text-cyan-400" /> Copy to CAD Studio
+                  </>
+                ) : (
+                  <>
+                    <Bot className="w-3.5 h-3.5 text-indigo-400" /> Send to AI Studio
+                  </>
+                )}
+              </button>
+
               {setIsAppFullScreen && (
                 <button
                   onClick={() => setIsAppFullScreen(!isAppFullScreen)}
-                  className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-808 text-slate-350 hover:text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95"
+                  className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-350 hover:text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95"
                   title={isAppFullScreen ? "Exit Fullscreen Workspace" : "Fullscreen Workspace"}
                 >
                   {isAppFullScreen ? (
@@ -5334,14 +6014,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </>
                   ) : (
                     <>
-                      <Maximize2 className="w-3.5 h-3.5" /> Fullscreen Workspace
+                      <Maximize2 className="w-3.5 h-3.5" /> Fullscreen
                     </>
                   )}
                 </button>
               )}
               <button
                 onClick={triggerSaveDesign}
-                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-semibold text-xs rounded-xl shadow-lg shadow-indigo-600/15 transition-all cursor-pointer"
+                className={`flex items-center gap-2 px-4 py-2 text-white font-semibold text-xs rounded-xl shadow-lg transition-all cursor-pointer active:scale-95 ${
+                  isAiMode
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 shadow-indigo-600/20'
+                    : 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-600/20'
+                }`}
               >
                 <Save className="w-3.5 h-3.5" /> Save Changes
               </button>
@@ -5373,22 +6057,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     }`}
                 >
                   <Sliders className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={() => setActiveEditorTab('door_type')}
-                  title="Door Type & Settings"
-                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'door_type' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
-                    }`}
-                >
-                  <DoorOpen className="w-5 h-5" />
-                </button>
-                <button
-                  onClick={() => setActiveEditorTab('presets')}
-                  title="Layout Presets"
-                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'presets' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
-                    }`}
-                >
-                  <LayoutGrid className="w-5 h-5" />
                 </button>
                 <button
                   onClick={() => setActiveEditorTab('panels')}
@@ -5453,1413 +6121,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               <div className="flex-1 bg-slate-950 border border-slate-900 rounded-3xl p-5 min-h-[500px] flex flex-col justify-between">
                 <div>
 
-                  {/* TAB 0: DOOR TYPE */}
-                  {activeEditorTab === 'door_type' && (
-                    <div className="space-y-5">
-                      <div>
-                        <h3 className="font-bold text-sm text-white">Door Type & Configuration</h3>
-                        <p className="text-[11px] text-slate-500">Define the door category, operation style, profile colour, glass spec, hardware, and extra details.</p>
-                      </div>
-
-                      {/* Door Category */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase">Door Category</label>
-                          <div className="flex gap-1.5">
-                            {editingCategoryKey && (
-                              <button
-                                onClick={() => {
-                                  setCustomDoorCategories(prev => prev.map(c =>
-                                    c.key === editingCategoryKey ? { ...c, ...editingCategoryDraft } : c
-                                  ));
-                                  setEditingCategoryKey(null);
-                                }}
-                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold bg-indigo-600 text-white rounded-md cursor-pointer hover:bg-indigo-500"
-                              >
-                                <Check className="w-3 h-3" /> Save
-                              </button>
-                            )}
-                            {!isAddingCategory && (
-                              <button
-                                onClick={() => { setIsAddingCategory(true); setEditingCategoryKey(null); setEditingCategoryDraft({ label: '', sub: '', icon: '🚪' }); }}
-                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border border-indigo-500/50 text-indigo-400 rounded-md cursor-pointer hover:bg-indigo-500/10"
-                              >
-                                <Plus className="w-3 h-3" /> Add
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Add new category form */}
-                        {isAddingCategory && (
-                          <div className="p-3 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2">
-                            <span className="text-[10px] font-bold text-indigo-400 uppercase block">New Door Category</span>
-                            <div className="grid grid-cols-5 gap-1.5">
-                              <input
-                                type="text"
-                                placeholder="Icon"
-                                value={editingCategoryDraft.icon}
-                                onChange={e => setEditingCategoryDraft(d => ({ ...d, icon: e.target.value }))}
-                                className="col-span-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 text-center"
-                                maxLength={2}
-                              />
-                              <input
-                                type="text"
-                                placeholder="Label (e.g. Pivot Door)"
-                                value={editingCategoryDraft.label}
-                                onChange={e => setEditingCategoryDraft(d => ({ ...d, label: e.target.value }))}
-                                className="col-span-4 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                              />
-                            </div>
-                            <input
-                              type="text"
-                              placeholder="Sub-description (e.g. Custom pivot spec)"
-                              value={editingCategoryDraft.sub}
-                              onChange={e => setEditingCategoryDraft(d => ({ ...d, sub: e.target.value }))}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                            <div className="flex gap-2 justify-end">
-                              <button onClick={() => setIsAddingCategory(false)} className="px-2 py-1 text-[9px] bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold cursor-pointer">Cancel</button>
-                              <button
-                                onClick={() => {
-                                  if (!editingCategoryDraft.label.trim()) return;
-                                  const newKey = `custom_${Date.now()}`;
-                                  setCustomDoorCategories(prev => [...prev, { key: newKey, ...editingCategoryDraft }]);
-                                  setIsAddingCategory(false);
-                                }}
-                                className="px-2 py-1 text-[9px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold cursor-pointer"
-                              >
-                                Add Category
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-1 gap-2">
-                          {[
-                            { key: 'sliding_door', label: 'Sliding Door', sub: 'Panels slide on tracks', icon: '↔' },
-                            { key: 'opening_glass_door', label: 'Opening Glass Door', sub: 'Hinged / swing open', icon: '↩' },
-                            { key: 'manual_entry', label: 'Manual Entry', sub: 'Custom / free-form spec', icon: '✏' },
-                            ...customDoorCategories
-                          ].map(opt => (
-                            <div key={opt.key} className="flex gap-1.5">
-                              {editingCategoryKey === opt.key ? (
-                                /* Inline edit mode */
-                                <div className="flex-1 p-2 border border-indigo-500/40 bg-slate-900/60 rounded-xl space-y-1.5">
-                                  <div className="grid grid-cols-5 gap-1.5">
-                                    <input
-                                      type="text"
-                                      value={editingCategoryDraft.icon}
-                                      onChange={e => setEditingCategoryDraft(d => ({ ...d, icon: e.target.value }))}
-                                      className="col-span-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 text-center"
-                                      maxLength={2}
-                                    />
-                                    <input
-                                      type="text"
-                                      value={editingCategoryDraft.label}
-                                      onChange={e => setEditingCategoryDraft(d => ({ ...d, label: e.target.value }))}
-                                      className="col-span-4 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
-                                    />
-                                  </div>
-                                  <input
-                                    type="text"
-                                    value={editingCategoryDraft.sub}
-                                    onChange={e => setEditingCategoryDraft(d => ({ ...d, sub: e.target.value }))}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-0.5 text-[10px] text-white focus:outline-none focus:border-indigo-500"
-                                  />
-                                  <div className="flex gap-1.5 justify-end">
-                                    <button onClick={() => setEditingCategoryKey(null)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer">Cancel</button>
-                                    <button
-                                      onClick={() => {
-                                        setCustomDoorCategories(prev => prev.map(c => c.key === opt.key ? { ...c, ...editingCategoryDraft } : c));
-                                        setEditingCategoryKey(null);
-                                      }}
-                                      className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
-                                    >Save</button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => updateProperty('doorCategory', opt.key as Design['doorCategory'])}
-                                  className={`flex-1 flex items-center gap-3 p-3 border rounded-xl text-left transition-all cursor-pointer ${editingDesign.doorCategory === opt.key
-                                      ? 'border-indigo-500 bg-indigo-500/10 text-white'
-                                      : 'border-slate-800 hover:border-slate-700 text-slate-400'
-                                    }`}
-                                >
-                                  <span className="text-lg">{opt.icon}</span>
-                                  <div className="flex-1">
-                                    <div className="text-xs font-bold">{opt.label}</div>
-                                    <div className="text-[10px] text-slate-500">{opt.sub}</div>
-                                  </div>
-                                  {editingDesign.doorCategory === opt.key && <Check className="w-4 h-4 text-indigo-400" />}
-                                </button>
-                              )}
-                              {/* Edit button for each row */}
-                              <button
-                                onClick={() => {
-                                  if (editingCategoryKey === opt.key) {
-                                    setEditingCategoryKey(null);
-                                  } else {
-                                    setEditingCategoryKey(opt.key);
-                                    setEditingCategoryDraft({ label: opt.label, sub: opt.sub, icon: opt.icon });
-                                    setIsAddingCategory(false);
-                                  }
-                                }}
-                                className="flex-shrink-0 p-2 text-slate-500 hover:text-indigo-400 hover:bg-slate-900 rounded-lg transition-all cursor-pointer"
-                                title="Edit this category"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Sliding Door sub-options */}
-                      {editingDesign.doorCategory === 'sliding_door' && (
-                        <div className="space-y-3 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Sliding Door Settings</span>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">Slide Direction</label>
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {(['left', 'right', 'both'] as const).map(d => (
-                                <button
-                                  key={d}
-                                  onClick={() => updateProperty('doorOpeningDirection', d)}
-                                  className={`py-1.5 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorOpeningDirection === d
-                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
-                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                                    }`}
-                                >
-                                  {d.charAt(0).toUpperCase() + d.slice(1)}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Opening Glass Door sub-options */}
-                      {editingDesign.doorCategory === 'opening_glass_door' && (
-                        <div className="space-y-3 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Opening Door Settings</span>
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase">Swing Type</label>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {([
-                                { v: 'single_swing', l: 'Single Swing' },
-                                { v: 'double_swing', l: 'Double Swing' },
-                                { v: 'bi_fold', l: 'Bi-Fold' },
-                                { v: 'pivot', l: 'Pivot' },
-                                { v: 'french', l: 'French Doors' },
-                              ] as const).map(opt => (
-                                <button
-                                  key={opt.v}
-                                  onClick={() => updateProperty('doorSwingType', opt.v)}
-                                  className={`py-1.5 px-2 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer text-center ${editingDesign.doorSwingType === opt.v
-                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
-                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                                    }`}
-                                >
-                                  {opt.l}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold text-slate-500 uppercase">Opens</label>
-                              <div className="flex gap-1">
-                                {(['inward', 'outward'] as const).map(d => (
-                                  <button
-                                    key={d}
-                                    onClick={() => updateProperty('doorOpeningDirection', d)}
-                                    className={`flex-1 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorOpeningDirection === d
-                                        ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
-                                        : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                                      }`}
-                                  >
-                                    {d.charAt(0).toUpperCase() + d.slice(1)}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold text-slate-500 uppercase">Hinge Side</label>
-                              <div className="flex gap-1">
-                                {(['left', 'right'] as const).map(d => (
-                                  <button
-                                    key={d}
-                                    onClick={() => updateProperty('doorHandleSide', d)}
-                                    className={`flex-1 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorHandleSide === d
-                                        ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
-                                        : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                                      }`}
-                                  >
-                                    {d.charAt(0).toUpperCase() + d.slice(1)}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Profile Colour */}
-                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Profile Colour</span>
-                        <div className="grid grid-cols-3 gap-1.5">
-                          {[
-                            { name: 'Charcoal', hex: '#1e293b' },
-                            { name: 'Silver', hex: '#cbd5e1' },
-                            { name: 'White', hex: '#f8fafc' },
-                            { name: 'Black', hex: '#0f172a' },
-                            { name: 'Bronze', hex: '#92400e' },
-                            { name: 'Champagne', hex: '#d4b896' },
-                            { name: 'Anthracite', hex: '#374151' },
-                            { name: 'Ivory', hex: '#fffff0' },
-                          ].map(c => (
-                            <button
-                              key={c.name}
-                              onClick={() => updateProperties({ doorProfileColor: c.hex, doorProfileColorName: c.name })}
-                              className={`flex items-center gap-1.5 px-2 py-1.5 border rounded-lg text-[9px] font-bold transition-all cursor-pointer ${editingDesign.doorProfileColorName === c.name
-                                  ? 'border-indigo-500 bg-indigo-500/10 text-white'
-                                  : 'border-slate-800 text-slate-400 hover:border-slate-700'
-                                }`}
-                            >
-                              <span
-                                className="w-3 h-3 rounded-full border border-slate-600 flex-shrink-0"
-                                style={{ backgroundColor: c.hex }}
-                              />
-                              {c.name}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-2 pt-1">
-                          <label className="text-[9px] text-slate-500 w-16 flex-shrink-0">Custom hex</label>
-                          <input
-                            type="color"
-                            value={editingDesign.doorProfileColor || '#1e293b'}
-                            onChange={e => updateProperties({ doorProfileColor: e.target.value, doorProfileColorName: 'Custom' })}
-                            className="w-8 h-6 rounded border border-slate-700 cursor-pointer bg-transparent"
-                          />
-                          <span className="text-[9px] text-slate-400 font-mono">{editingDesign.doorProfileColor || '#1e293b'}</span>
-                        </div>
-                      </div>
-
-                      {/* Glass Spec */}
-                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Glass Specification</span>
-                          <div className="flex gap-1.5">
-                            {!isAddingGlassSpec && (
-                              <button
-                                onClick={() => { setIsAddingGlassSpec(true); setNewGlassSpecDraft(''); }}
-                                className="flex items-center gap-1 px-2 py-0.5 text-[9px] font-bold border border-indigo-500/50 text-indigo-400 rounded-md cursor-pointer hover:bg-indigo-500/10"
-                              >
-                                <Plus className="w-3 h-3" /> Add
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Add glass spec form */}
-                        {isAddingGlassSpec && (
-                          <div className="p-2 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2">
-                            <input
-                              type="text"
-                              placeholder="e.g. 15MM CLEAR TOUGHENED"
-                              value={newGlassSpecDraft}
-                              onChange={e => setNewGlassSpecDraft(e.target.value.toUpperCase())}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono"
-                            />
-                            <div className="flex gap-2 justify-end">
-                              <button onClick={() => setIsAddingGlassSpec(false)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer">Cancel</button>
-                              <button
-                                onClick={() => {
-                                  if (!newGlassSpecDraft.trim()) return;
-                                  setCustomGlassSpecs(prev => [...prev, newGlassSpecDraft.trim()]);
-                                  updateProperty('doorGlassSpec', newGlassSpecDraft.trim());
-                                  setIsAddingGlassSpec(false);
-                                }}
-                                className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
-                              >Add Spec</button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="space-y-2">
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Glass Type / Spec</label>
-                            <select
-                              value={editingDesign.doorGlassSpec || ''}
-                              onChange={e => updateProperty('doorGlassSpec', e.target.value)}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            >
-                              <option value="">— Select glass spec —</option>
-                              <option value="5MM CLEAR TOUGHENED">5MM Clear Toughened</option>
-                              <option value="6MM CLEAR TOUGHENED">6MM Clear Toughened</option>
-                              <option value="8MM CLEAR TOUGHENED">8MM Clear Toughened</option>
-                              <option value="10MM CLEAR TOUGHENED">10MM Clear Toughened</option>
-                              <option value="12MM CLEAR TOUGHENED">12MM Clear Toughened</option>
-                              <option value="5MM BLACK GLASS">5MM Black Glass</option>
-                              <option value="6MM FROSTED">6MM Frosted</option>
-                              <option value="8MM FROSTED">8MM Frosted</option>
-                              <option value="DOUBLE GLAZED 6+12+6">Double Glazed 6+12+6</option>
-                              <option value="LAMINATED 6.38MM">Laminated 6.38MM</option>
-                              {customGlassSpecs.map(s => (
-                                <option key={s} value={s}>{s}</option>
-                              ))}
-                            </select>
-
-                            {/* Edit selected spec row */}
-                            {editingDesign.doorGlassSpec && customGlassSpecs.includes(editingDesign.doorGlassSpec) && (
-                              <div className="flex gap-1.5 items-center">
-                                {editingGlassSpec === editingDesign.doorGlassSpec ? (
-                                  <>
-                                    <input
-                                      type="text"
-                                      value={editingGlassSpecDraft}
-                                      onChange={e => setEditingGlassSpecDraft(e.target.value.toUpperCase())}
-                                      className="flex-1 bg-slate-950 border border-indigo-500/50 rounded-lg px-2 py-0.5 text-[10px] text-white focus:outline-none font-mono"
-                                    />
-                                    <button
-                                      onClick={() => {
-                                        const old = editingGlassSpec;
-                                        setCustomGlassSpecs(prev => prev.map(s => s === old ? editingGlassSpecDraft : s));
-                                        if (editingDesign.doorGlassSpec === old) updateProperty('doorGlassSpec', editingGlassSpecDraft);
-                                        setEditingGlassSpec(null);
-                                      }}
-                                      className="px-2 py-0.5 text-[9px] bg-indigo-600 text-white rounded cursor-pointer"
-                                    ><Check className="w-3 h-3" /></button>
-                                    <button onClick={() => setEditingGlassSpec(null)} className="px-2 py-0.5 text-[9px] bg-slate-800 text-slate-300 rounded cursor-pointer"><X className="w-3 h-3" /></button>
-                                  </>
-                                ) : (
-                                  <button
-                                    onClick={() => { setEditingGlassSpec(editingDesign.doorGlassSpec!); setEditingGlassSpecDraft(editingDesign.doorGlassSpec!); }}
-                                    className="flex items-center gap-1 px-2 py-0.5 text-[9px] border border-slate-700 text-slate-400 rounded-lg hover:border-indigo-500 hover:text-indigo-400 cursor-pointer"
-                                  >
-                                    <Edit3 className="w-3 h-3" /> Edit Selected Spec
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Glass Tint / Colour</label>
-                            <div className="grid grid-cols-3 gap-1">
-                              {['Clear', 'Bronze Tint', 'Grey Tint', 'Dark Grey', 'Blue Tint', 'Green Tint'].map(tint => (
-                                <button
-                                  key={tint}
-                                  onClick={() => updateProperty('doorGlassColor', tint)}
-                                  className={`py-1 px-1.5 text-[9px] font-bold border rounded-lg transition-all cursor-pointer ${editingDesign.doorGlassColor === tint
-                                      ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400'
-                                      : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                                    }`}
-                                >
-                                  {tint}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Hardware */}
-                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Hardware</span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Handle Type</label>
-                            <select
-                              value={editingDesign.doorHandleType || 'none'}
-                              onChange={e => updateProperty('doorHandleType', e.target.value as Design['doorHandleType'])}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            >
-                              <option value="none">No Handle</option>
-                              <option value="d-handle">D-Handle</option>
-                              <option value="lever">Lever Handle</option>
-                              <option value="pull-bar">Pull Bar</option>
-                              <option value="flush-pull">Flush Pull</option>
-                              <option value="knob">Knob</option>
-                              <option value="panic-bar">Panic Bar</option>
-                              <option value="manual">✏ Manual Entry</option>
-                            </select>
-                            {editingDesign.doorHandleType === 'manual' && (
-                              <input
-                                type="text"
-                                placeholder="Describe handle type..."
-                                value={editingDesign.doorHandleTypeCustom || ''}
-                                onChange={e => updateProperty('doorHandleTypeCustom', e.target.value)}
-                                className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400 mt-1"
-                              />
-                            )}
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Lock Type</label>
-                            <select
-                              value={editingDesign.doorLockType || 'none'}
-                              onChange={e => updateProperty('doorLockType', e.target.value as Design['doorLockType'])}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            >
-                              <option value="none">No Lock</option>
-                              <option value="mortise">Mortise Lock</option>
-                              <option value="rim">Rim Lock</option>
-                              <option value="deadbolt">Deadbolt</option>
-                              <option value="magnetic">Magnetic Lock</option>
-                              <option value="smart-lock">Smart Lock</option>
-                              <option value="manual">✏ Manual Entry</option>
-                            </select>
-                            {editingDesign.doorLockType === 'manual' && (
-                              <input
-                                type="text"
-                                placeholder="Describe lock type..."
-                                value={editingDesign.doorLockTypeCustom || ''}
-                                onChange={e => updateProperty('doorLockTypeCustom', e.target.value)}
-                                className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-400 mt-1"
-                              />
-                            )}
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Handle Height (mm)</label>
-                            <input
-                              type="number"
-                              value={editingDesign.doorHandleHeight || 900}
-                              onChange={e => updateProperty('doorHandleHeight', parseInt(e.target.value) || 900)}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Sill / Threshold</label>
-                            <select
-                              value={editingDesign.doorSillType || 'standard'}
-                              onChange={e => updateProperty('doorSillType', e.target.value as Design['doorSillType'])}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            >
-                              <option value="none">None</option>
-                              <option value="standard">Standard Sill</option>
-                              <option value="low-threshold">Low Threshold</option>
-                              <option value="rebated">Rebated</option>
-                              <option value="weatherstripped">Weatherstripped</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {/* Toggles */}
-                        <div className="flex gap-3 pt-1">
-                          <button
-                            onClick={() => updateProperty('doorWeatherSeal', !editingDesign.doorWeatherSeal)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorWeatherSeal
-                                ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
-                                : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                              }`}
-                          >
-                            {editingDesign.doorWeatherSeal ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
-                            Weather Seal
-                          </button>
-                          <button
-                            onClick={() => updateProperty('doorFlyScreen', !editingDesign.doorFlyScreen)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1 text-[9px] font-bold uppercase border rounded-lg transition-all cursor-pointer ${editingDesign.doorFlyScreen
-                                ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
-                                : 'border-slate-800 text-slate-500 hover:border-slate-700'
-                              }`}
-                          >
-                            {editingDesign.doorFlyScreen ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
-                            Fly Screen
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Clear Opening Dimensions */}
-                      <div className="space-y-2 p-3 bg-slate-900/40 border border-slate-800 rounded-xl">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Clear Opening Size (mm)</span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Clear Width</label>
-                            <input
-                              type="number"
-                              placeholder={String(editingDesign.width)}
-                              value={editingDesign.doorClearWidth || ''}
-                              onChange={e => updateProperty('doorClearWidth', parseInt(e.target.value) || undefined as any)}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase">Clear Height</label>
-                            <input
-                              type="number"
-                              placeholder={String(editingDesign.height)}
-                              value={editingDesign.doorClearHeight || ''}
-                              onChange={e => updateProperty('doorClearHeight', parseInt(e.target.value) || undefined as any)}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Frame Material */}
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase">Frame Material</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Aluminium 6063 T5"
-                          value={editingDesign.doorFrameMaterial || ''}
-                          onChange={e => updateProperty('doorFrameMaterial', e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                        />
-                      </div>
-
-                      {/* Manual Entry Notes (always visible, highlighted when manual_entry selected) */}
-                      <div className={`space-y-1.5 p-3 border rounded-xl transition-all ${editingDesign.doorCategory === 'manual_entry'
-                          ? 'border-amber-500/60 bg-amber-500/5'
-                          : 'border-slate-800 bg-slate-900/40'
-                        }`}>
-                        <label className={`text-[10px] font-bold uppercase tracking-wider block ${editingDesign.doorCategory === 'manual_entry' ? 'text-amber-400' : 'text-slate-500'
-                          }`}>
-                          ✏ Manual Entry / Extra Details
-                        </label>
-                        <textarea
-                          rows={4}
-                          placeholder="Enter any additional door specifications, site-specific requirements, special finishes, custom measurements, or notes for the fabricator..."
-                          value={editingDesign.doorManualNotes || ''}
-                          onChange={e => updateProperty('doorManualNotes', e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 resize-none leading-relaxed"
-                        />
-                      </div>
-
-                    </div>
-                  )}
-
-                  {/* TAB 1: PRESETS */}
-                  {activeEditorTab === 'presets' && (
-                    <div className="space-y-5">
-                      <div>
-                        <h3 className="font-bold text-sm text-white">Sliding Configurations</h3>
-                        <p className="text-[11px] text-slate-500">Select frame divider track layout presets.</p>
-                      </div>
-
-                      <div className="space-y-4">
-                        {/* Fixed Frames (Single Pane) */}
-                        <div className="space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Fixed Frame Designs</span>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => updateProperty('preset', 'fixed-1')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'fixed-1' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-10 border border-slate-700 bg-slate-700/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">Single Pane Frame</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Sliding Designs */}
-                        <div className="space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Sliding Designs</span>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => updateProperty('preset', 'sliding-2')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'sliding-2' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center gap-1 bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-5 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-5 border border-slate-700 bg-slate-700/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">2-Pane Slider</span>
-                            </button>
-                            <button
-                              onClick={() => updateProperty('preset', 'sliding-3')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'sliding-3' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-3 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-3 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-3 border border-slate-700 bg-slate-700/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">3-Pane Slider</span>
-                            </button>
-                            <button
-                              onClick={() => updateProperty('preset', 'sliding-4')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'sliding-4' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-2.5 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-2.5 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-2.5 border border-slate-700 bg-slate-700/10"></div>
-                                <div className="h-6 w-2.5 border border-slate-700 bg-slate-700/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">4-Pane Slider</span>
-                            </button>
-                            {/* Center-Open 2 Doors + Sliders */}
-                            <button
-                              onClick={() => updateProperty('preset', 'sliding-center-open-2')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'sliding-center-open-2'
-                                  ? 'border-amber-500 bg-amber-500/5 text-white'
-                                  : 'border-slate-900 hover:border-amber-800/50 text-slate-400'
-                                }`}
-                              title="2 openable doors from center + side sliders"
-                            >
-                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80 relative overflow-hidden">
-                                {/* Slider-left */}
-                                <div className="h-6 w-1.5 border border-slate-600 bg-slate-700/20 flex-shrink-0"></div>
-                                {/* Door-left (amber, opens left) */}
-                                <div className="h-6 w-3 border border-amber-500/70 bg-amber-500/10 flex-shrink-0 relative">
-                                  <svg viewBox="0 0 12 24" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
-                                    <path d="M 12 0 A 12 24 0 0 0 0 0" fill="rgba(245,158,11,0.15)" stroke="rgba(245,158,11,0.6)" strokeWidth="1" />
-                                  </svg>
-                                </div>
-                                {/* Door-right (amber, opens right) */}
-                                <div className="h-6 w-3 border border-amber-500/70 bg-amber-500/10 flex-shrink-0 relative">
-                                  <svg viewBox="0 0 12 24" className="absolute inset-0 w-full h-full" preserveAspectRatio="none">
-                                    <path d="M 0 0 A 12 24 0 0 1 12 0" fill="rgba(245,158,11,0.15)" stroke="rgba(245,158,11,0.6)" strokeWidth="1" />
-                                  </svg>
-                                </div>
-                                {/* Slider-right */}
-                                <div className="h-6 w-1.5 border border-slate-600 bg-slate-700/20 flex-shrink-0"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full leading-tight">Center Open 2-Door</span>
-                            </button>
-                            <button
-                              onClick={() => setIsAddingFrame(true)}
-                              className="p-2 border border-dashed border-indigo-500 bg-indigo-500/5 text-indigo-400 hover:bg-indigo-500/10 rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer active:scale-95"
-                              title="Add Custom Size Frame Block"
-                            >
-                              <div className="h-8 flex items-center justify-center bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <Plus className="w-4 h-4 text-indigo-400" />
-                              </div>
-                              <span className="text-[9px] font-bold truncate w-full">Add Block Frame</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Inline form to configure the new frame block */}
-                        {isAddingFrame && (
-                          <div className="p-3 bg-slate-900/60 border border-indigo-500/30 rounded-xl space-y-2 mt-2">
-                            <div className="text-[10px] font-bold text-indigo-400 uppercase text-left">New Frame Block Settings</div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="space-y-1 text-left">
-                                <label className="text-[9px] text-slate-400">Width (mm)</label>
-                                <input
-                                  type="number"
-                                  value={newFrameWidth}
-                                  onChange={(e) => setNewFrameWidth(parseInt(e.target.value) || 500)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div className="space-y-1 text-left">
-                                <label className="text-[9px] text-slate-400">Height (mm)</label>
-                                <input
-                                  type="number"
-                                  value={newFrameHeight}
-                                  onChange={(e) => setNewFrameHeight(parseInt(e.target.value) || 500)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                            </div>
-                            <div className="space-y-1 text-left">
-                              <label className="text-[9px] text-slate-400">Type / Preset</label>
-                              <select
-                                value={newFramePreset}
-                                onChange={(e) => setNewFramePreset(e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                              >
-                                <option value="fixed-1">Fixed Frame (Single Pane)</option>
-                                <option value="sliding-2">2-Pane Slider</option>
-                                <option value="sliding-3">3-Pane Slider</option>
-                                <option value="sliding-4">4-Pane Slider</option>
-                                <option value="sliding-center-open-2">Center Open 2-Door + Sliders</option>
-                                <option value="telescopic-3">3-Pane Telescopic</option>
-                                <option value="telescopic-4">4-Pane Telescopic</option>
-                              </select>
-                            </div>
-                            <div className="flex gap-2 justify-end pt-1">
-                              <button
-                                onClick={() => setIsAddingFrame(false)}
-                                className="px-2 py-1 text-[10px] bg-slate-800 hover:bg-slate-700 rounded text-slate-300 font-bold cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                onClick={handleAddFrameConfirm}
-                                className="px-2 py-1 text-[10px] bg-indigo-600 hover:bg-indigo-500 rounded text-white font-bold cursor-pointer"
-                              >
-                                Add Frame
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Telescopic Sliding Designs */}
-                        <div className="space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Telescopic Sliding Designs</span>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => updateProperty('preset', 'telescopic-3')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'telescopic-3' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-3 border border-indigo-500 bg-indigo-500/10"></div>
-                                <div className="h-6 w-3 border border-indigo-500 bg-indigo-500/10"></div>
-                                <div className="h-6 w-3 border border-indigo-500 bg-indigo-500/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">3-Pane Telescopic</span>
-                            </button>
-                            <button
-                              onClick={() => updateProperty('preset', 'telescopic-4')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'telescopic-4' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center gap-0.5 bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <div className="h-6 w-2.5 border border-indigo-500 bg-indigo-500/10"></div>
-                                <div className="h-6 w-2.5 border border-indigo-500 bg-indigo-500/10"></div>
-                                <div className="h-6 w-2.5 border border-indigo-500 bg-indigo-500/10"></div>
-                                <div className="h-6 w-2.5 border border-indigo-500 bg-indigo-500/10"></div>
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">4-Pane Telescopic</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Pocket Sliding Designs */}
-                        <div className="space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Pocket Sliding Designs</span>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              onClick={() => updateProperty('preset', 'pocket-2')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'pocket-2' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <span className="text-[8px] text-slate-500 font-bold border border-slate-700 px-1 bg-slate-950">Pocket</span>
-                                <ArrowRight className="w-2.5 h-2.5 text-indigo-400" />
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">Pocket Slider</span>
-                            </button>
-                            <button
-                              onClick={() => updateProperty('preset', 'pocket-telescopic-4')}
-                              className={`p-2 border rounded-xl flex flex-col items-center gap-1.5 text-center transition-all cursor-pointer ${editingDesign.preset === 'pocket-telescopic-4' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-800 text-slate-400'
-                                }`}
-                            >
-                              <div className="h-8 flex items-center justify-center bg-slate-900/50 w-full rounded border border-slate-800/80">
-                                <span className="text-[8px] text-slate-500 font-bold border border-slate-700 px-1 bg-slate-950">Pocket</span>
-                                <ArrowRight className="w-2.5 h-2.5 text-indigo-400" />
-                                <ArrowRight className="w-2.5 h-2.5 text-indigo-400" />
-                              </div>
-                              <span className="text-[9px] font-semibold truncate w-full">Pocket Telescopic</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* List of Active Design Blocks & Curve Settings */}
-                        <div className="space-y-3 pt-4 border-t border-slate-900">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 text-left block">Design Blocks & Curves</span>
-
-                          {/* Main Frame block settings */}
-                          <div className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl space-y-2 text-left">
-                            <div className="flex justify-between items-center">
-                              <span className="text-xs font-bold text-slate-200">Main Frame Block</span>
-                              <span className="text-[9px] px-1.5 py-0.5 bg-slate-800 rounded text-slate-400">Base</span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="space-y-1">
-                                <label className="text-[9px] text-slate-400">Width (mm)</label>
-                                <input
-                                  type="number"
-                                  value={editingDesign.width}
-                                  onChange={(e) => updateProperty('width', parseInt(e.target.value) || 100)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <label className="text-[9px] text-slate-400">Height (mm)</label>
-                                <input
-                                  type="number"
-                                  value={editingDesign.height}
-                                  onChange={(e) => updateProperty('height', parseInt(e.target.value) || 100)}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-                            </div>
-
-                            {/* Side Thicknesses */}
-                            <div className="space-y-1 pt-1">
-                              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Thicknesses (mm)</span>
-                              <div className="grid grid-cols-4 gap-1">
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Left</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.thicknessLeft !== undefined ? editingDesign.thicknessLeft : editingDesign.profileWidth}
-                                    onChange={(e) => updateProperty('thicknessLeft', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Right</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.thicknessRight !== undefined ? editingDesign.thicknessRight : editingDesign.profileWidth}
-                                    onChange={(e) => updateProperty('thicknessRight', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Top</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.thicknessTop !== undefined ? editingDesign.thicknessTop : editingDesign.profileWidth}
-                                    onChange={(e) => updateProperty('thicknessTop', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Bottom</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.thicknessBottom !== undefined ? editingDesign.thicknessBottom : editingDesign.profileWidth}
-                                    onChange={(e) => updateProperty('thicknessBottom', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Side Bends */}
-                            <div className="space-y-1 pt-1">
-                              <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Curves / Bends (mm)</span>
-                              <div className="grid grid-cols-4 gap-1">
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Left</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.bendLeft || 0}
-                                    onChange={(e) => updateProperty('bendLeft', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Right</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.bendRight || 0}
-                                    onChange={(e) => updateProperty('bendRight', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Top</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.bendTop !== undefined ? editingDesign.bendTop : (editingDesign.bendHeight || 0)}
-                                    onChange={(e) => updateProperty('bendTop', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                                <div className="space-y-0.5">
-                                  <label className="text-[8px] text-slate-500">Bottom</label>
-                                  <input
-                                    type="number"
-                                    value={editingDesign.bendBottom || 0}
-                                    onChange={(e) => updateProperty('bendBottom', parseInt(e.target.value) || 0)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                  />
-                                </div>
-                              </div>
-                              <span className="text-[8px] text-slate-500 block leading-tight">+ for Outward, - for Inward curve</span>
-                            </div>
-
-                            {/* Rotation */}
-                            <div className="space-y-1 pt-1">
-                              <div className="flex justify-between items-center">
-                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider">Block Rotation (360°)</span>
-                                <span className="text-[10px] font-bold text-indigo-400">{editingDesign.rotationAngle || 0}°</span>
-                              </div>
-                              <input
-                                type="range"
-                                min="0"
-                                max="360"
-                                value={editingDesign.rotationAngle || 0}
-                                onChange={(e) => updateProperty('rotationAngle', parseInt(e.target.value) || 0)}
-                                className="w-full accent-indigo-500 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer"
-                              />
-                            </div>
-
-                            {/* Block Text */}
-                            <div className="space-y-1 pt-1">
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Block Text Annotation</label>
-                              <input
-                                type="text"
-                                placeholder="Enter text label (e.g. BALCONY)..."
-                                value={editingDesign.blockText || ''}
-                                onChange={(e) => updateProperty('blockText', e.target.value)}
-                                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                              />
-                            </div>
-
-                            {/* Drilling Holes Tool */}
-                            <div className="space-y-2 pt-2 border-t border-slate-800/60">
-                              <div className="flex justify-between items-center">
-                                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Drilling Holes ({editingDesign.holes?.length || 0})</span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const currentHoles = editingDesign.holes || [];
-                                    const newHole = {
-                                      id: `hole-${Date.now()}`,
-                                      x: 50,
-                                      y: 50,
-                                      diameter: 8,
-                                      purpose: 'custom' as const
-                                    };
-                                    updateProperty('holes', [...currentHoles, newHole]);
-                                  }}
-                                  className="text-[9px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-0.5 cursor-pointer"
-                                >
-                                  + Add Hole
-                                </button>
-                              </div>
-
-                              {editingDesign.holes && editingDesign.holes.length > 0 && (
-                                <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
-                                  {editingDesign.holes.map((hole, hIdx) => (
-                                    <div key={hole.id} className="grid grid-cols-5 gap-1 items-center bg-slate-950 p-1.5 rounded border border-slate-850">
-                                      <div className="space-y-0.5 col-span-1">
-                                        <span className="text-[7px] text-slate-500 block uppercase">X (mm)</span>
-                                        <input
-                                          type="number"
-                                          value={hole.x}
-                                          onChange={(e) => {
-                                            const updated = editingDesign.holes!.map((h, i) =>
-                                              i === hIdx ? { ...h, x: parseInt(e.target.value) || 0 } : h
-                                            );
-                                            updateProperty('holes', updated);
-                                          }}
-                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                        />
-                                      </div>
-                                      <div className="space-y-0.5 col-span-1">
-                                        <span className="text-[7px] text-slate-500 block uppercase">Y (mm)</span>
-                                        <input
-                                          type="number"
-                                          value={hole.y}
-                                          onChange={(e) => {
-                                            const updated = editingDesign.holes!.map((h, i) =>
-                                              i === hIdx ? { ...h, y: parseInt(e.target.value) || 0 } : h
-                                            );
-                                            updateProperty('holes', updated);
-                                          }}
-                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                        />
-                                      </div>
-                                      <div className="space-y-0.5 col-span-1">
-                                        <span className="text-[7px] text-slate-500 block uppercase">Dia (mm)</span>
-                                        <input
-                                          type="number"
-                                          value={hole.diameter}
-                                          onChange={(e) => {
-                                            const updated = editingDesign.holes!.map((h, i) =>
-                                              i === hIdx ? { ...h, diameter: parseInt(e.target.value) || 1 } : h
-                                            );
-                                            updateProperty('holes', updated);
-                                          }}
-                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                        />
-                                      </div>
-                                      <div className="space-y-0.5 col-span-1.5">
-                                        <span className="text-[7px] text-slate-500 block uppercase">Purpose</span>
-                                        <select
-                                          value={hole.purpose}
-                                          onChange={(e) => {
-                                            const updated = editingDesign.holes!.map((h, i) =>
-                                              i === hIdx ? { ...h, purpose: e.target.value as any } : h
-                                            );
-                                            updateProperty('holes', updated);
-                                          }}
-                                          className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white focus:outline-none"
-                                        >
-                                          <option value="drainage">Drain</option>
-                                          <option value="assembly">Assy</option>
-                                          <option value="anchor">Anchor</option>
-                                          <option value="custom">Custom</option>
-                                        </select>
-                                      </div>
-                                      <div className="col-span-0.5 text-right mt-3">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const updated = editingDesign.holes!.filter((_, i) => i !== hIdx);
-                                            updateProperty('holes', updated);
-                                          }}
-                                          className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
-                                        >
-                                          ×
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Sub-frame blocks settings */}
-                          {(editingDesign.additionalFrames || []).map((f, idx) => (
-                            <div key={f.id} className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl space-y-2 text-left">
-                              <div className="flex justify-between items-center">
-                                <span className="text-xs font-bold text-indigo-300">Block #{idx + 1} ({getPresetLabel(f.preset)})</span>
-                                <button
-                                  onClick={() => handleDeleteSubFrame(idx)}
-                                  className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="space-y-1">
-                                  <label className="text-[9px] text-slate-400">Width (mm)</label>
-                                  <input
-                                    type="number"
-                                    value={f.width}
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value) || 100;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                        i === idx ? { ...item, width: val } : item
-                                      );
-                                      updateProperty('additionalFrames', updated);
-                                    }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                  />
-                                </div>
-                                <div className="space-y-1">
-                                  <label className="text-[9px] text-slate-400">Height (mm)</label>
-                                  <input
-                                    type="number"
-                                    value={f.height}
-                                    onChange={(e) => {
-                                      const val = parseInt(e.target.value) || 100;
-                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                        i === idx ? { ...item, height: val } : item
-                                      );
-                                      updateProperty('additionalFrames', updated);
-                                    }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                  />
-                                </div>
-                              </div>
-
-                              {/* Sub-frame thicknesses */}
-                              <div className="space-y-1 pt-1">
-                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Thicknesses (mm)</span>
-                                <div className="grid grid-cols-4 gap-1">
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Left</label>
-                                    <input
-                                      type="number"
-                                      value={f.thicknessLeft !== undefined ? f.thicknessLeft : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, thicknessLeft: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Right</label>
-                                    <input
-                                      type="number"
-                                      value={f.thicknessRight !== undefined ? f.thicknessRight : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, thicknessRight: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Top</label>
-                                    <input
-                                      type="number"
-                                      value={f.thicknessTop !== undefined ? f.thicknessTop : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, thicknessTop: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Bottom</label>
-                                    <input
-                                      type="number"
-                                      value={f.thicknessBottom !== undefined ? f.thicknessBottom : (f.frameThickness !== undefined ? f.frameThickness : editingDesign.profileWidth)}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, thicknessBottom: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Sub-frame bends */}
-                              <div className="space-y-1 pt-1">
-                                <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider block">Side Curves / Bends (mm)</span>
-                                <div className="grid grid-cols-4 gap-1">
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Left</label>
-                                    <input
-                                      type="number"
-                                      value={f.bendLeft || 0}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, bendLeft: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Right</label>
-                                    <input
-                                      type="number"
-                                      value={f.bendRight || 0}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, bendRight: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Top</label>
-                                    <input
-                                      type="number"
-                                      value={f.bendTop !== undefined ? f.bendTop : (f.bendHeight || 0)}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, bendTop: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                  <div className="space-y-0.5">
-                                    <label className="text-[8px] text-slate-500">Bottom</label>
-                                    <input
-                                      type="number"
-                                      value={f.bendBottom || 0}
-                                      onChange={(e) => {
-                                        const val = parseInt(e.target.value) || 0;
-                                        const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                          i === idx ? { ...item, bendBottom: val } : item
-                                        );
-                                        updateProperty('additionalFrames', updated);
-                                      }}
-                                      className="w-full bg-slate-950 border border-slate-800 rounded px-1 py-0.5 text-[10px] text-white"
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Sub-frame rotation */}
-                              <div className="space-y-1 pt-1">
-                                <div className="flex justify-between items-center">
-                                  <span className="text-[8px] font-bold text-slate-500 uppercase tracking-wider">Block Rotation (360°)</span>
-                                  <span className="text-[10px] font-bold text-indigo-400">{f.rotationAngle || 0}°</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="0"
-                                  max="360"
-                                  value={f.rotationAngle || 0}
-                                  onChange={(e) => {
-                                    const val = parseInt(e.target.value) || 0;
-                                    const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                      i === idx ? { ...item, rotationAngle: val } : item
-                                    );
-                                    updateProperty('additionalFrames', updated);
-                                  }}
-                                  className="w-full accent-indigo-500 h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer"
-                                />
-                              </div>
-
-                              {/* Sub-frame Block Text */}
-                              <div className="space-y-1 pt-1">
-                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">Block Text Annotation</label>
-                                <input
-                                  type="text"
-                                  placeholder="Enter text label..."
-                                  value={f.blockText || ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                      i === idx ? { ...item, blockText: val } : item
-                                    );
-                                    updateProperty('additionalFrames', updated);
-                                  }}
-                                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-white"
-                                />
-                              </div>
-
-                              {/* Sub-frame Drilling Holes Tool */}
-                              <div className="space-y-2 pt-2 border-t border-slate-800/60">
-                                <div className="flex justify-between items-center">
-                                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Drilling Holes ({f.holes?.length || 0})</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const currentHoles = f.holes || [];
-                                      const newHole = {
-                                        id: `hole-${Date.now()}`,
-                                        x: 50,
-                                        y: 50,
-                                        diameter: 8,
-                                        purpose: 'custom' as const
-                                      };
-                                      const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                        i === idx ? { ...item, holes: [...currentHoles, newHole] } : item
-                                      );
-                                      updateProperty('additionalFrames', updated);
-                                    }}
-                                    className="text-[9px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-0.5 cursor-pointer"
-                                  >
-                                    + Add Hole
-                                  </button>
-                                </div>
-
-                                {f.holes && f.holes.length > 0 && (
-                                  <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
-                                    {f.holes.map((hole, hIdx) => (
-                                      <div key={hole.id} className="grid grid-cols-5 gap-1 items-center bg-slate-950 p-1.5 rounded border border-slate-850">
-                                        <div className="space-y-0.5 col-span-1">
-                                          <span className="text-[7px] text-slate-500 block uppercase">X (mm)</span>
-                                          <input
-                                            type="number"
-                                            value={hole.x}
-                                            onChange={(e) => {
-                                              const valX = parseInt(e.target.value) || 0;
-                                              const updatedHoles = f.holes!.map((h, i) =>
-                                                i === hIdx ? { ...h, x: valX } : h
-                                              );
-                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                                i === idx ? { ...item, holes: updatedHoles } : item
-                                              );
-                                              updateProperty('additionalFrames', updated);
-                                            }}
-                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                          />
-                                        </div>
-                                        <div className="space-y-0.5 col-span-1">
-                                          <span className="text-[7px] text-slate-500 block uppercase">Y (mm)</span>
-                                          <input
-                                            type="number"
-                                            value={hole.y}
-                                            onChange={(e) => {
-                                              const valY = parseInt(e.target.value) || 0;
-                                              const updatedHoles = f.holes!.map((h, i) =>
-                                                i === hIdx ? { ...h, y: valY } : h
-                                              );
-                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                                i === idx ? { ...item, holes: updatedHoles } : item
-                                              );
-                                              updateProperty('additionalFrames', updated);
-                                            }}
-                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                          />
-                                        </div>
-                                        <div className="space-y-0.5 col-span-1">
-                                          <span className="text-[7px] text-slate-500 block uppercase">Dia (mm)</span>
-                                          <input
-                                            type="number"
-                                            value={hole.diameter}
-                                            onChange={(e) => {
-                                              const valDia = parseInt(e.target.value) || 1;
-                                              const updatedHoles = f.holes!.map((h, i) =>
-                                                i === hIdx ? { ...h, diameter: valDia } : h
-                                              );
-                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                                i === idx ? { ...item, holes: updatedHoles } : item
-                                              );
-                                              updateProperty('additionalFrames', updated);
-                                            }}
-                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white"
-                                          />
-                                        </div>
-                                        <div className="space-y-0.5 col-span-1.5">
-                                          <span className="text-[7px] text-slate-500 block uppercase">Purpose</span>
-                                          <select
-                                            value={hole.purpose}
-                                            onChange={(e) => {
-                                              const valPurp = e.target.value as any;
-                                              const updatedHoles = f.holes!.map((h, i) =>
-                                                i === hIdx ? { ...h, purpose: valPurp } : h
-                                              );
-                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                                i === idx ? { ...item, holes: updatedHoles } : item
-                                              );
-                                              updateProperty('additionalFrames', updated);
-                                            }}
-                                            className="w-full bg-slate-900 border border-slate-800 rounded text-[9px] px-1 py-0.5 text-white focus:outline-none"
-                                          >
-                                            <option value="drainage">Drain</option>
-                                            <option value="assembly">Assy</option>
-                                            <option value="anchor">Anchor</option>
-                                            <option value="custom">Custom</option>
-                                          </select>
-                                        </div>
-                                        <div className="col-span-0.5 text-right mt-3">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              const updatedHoles = f.holes!.filter((_, i) => i !== hIdx);
-                                              const updated = editingDesign.additionalFrames!.map((item, i) =>
-                                                i === idx ? { ...item, holes: updatedHoles } : item
-                                              );
-                                              updateProperty('additionalFrames', updated);
-                                            }}
-                                            className="text-[9px] text-red-400 hover:text-red-300 font-bold cursor-pointer"
-                                          >
-                                            ×
-                                          </button>
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
 
                   {/* TAB 2: PROFILE SPECIFICATIONS — driven by selected fabricator system */}
                   {activeEditorTab === 'profile' && (
@@ -6908,26 +6169,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           </div>
 
                           <select
-                            value={selectedFabricatorSystem?.id || ''}
+                            value={selectedFabricatorSystem?.id || editingDesign.fabricatorSystemId || ''}
                             onChange={(e) => {
                               const selectedId = e.target.value;
                               const matched = fabricatorSystems.find(s => s.id === selectedId);
                               if (matched) {
-                                setSelectedFabricatorSystem(matched);
-                                localStorage.setItem(storageFabSysKey, matched.id);
-                                // Auto-apply system parameters to the design
-                                updateProperties({
-                                  tracks: matched.tracks,
-                                  series: matched.seriesBrand || matched.name,
-                                  preset: matched.tracks === 1 ? 'fixed-1' : matched.tracks === 2 ? 'sliding-2' : matched.tracks === 3 ? 'sliding-3' : 'sliding-4'
-                                });
+                                applySystemToDesign(matched);
                               }
                             }}
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 cursor-pointer font-semibold"
                           >
                             {fabricatorSystems.map((sys) => (
                               <option key={sys.id} value={sys.id}>
-                                {sys.name} ({sys.tracks}T | {sys.systemType})
+                                {sys.name} ({sys.tracks}T | {sys.defaultWidthMm}x{sys.defaultHeightMm}mm | {sys.systemType})
                               </option>
                             ))}
                           </select>
@@ -7410,8 +6664,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                             }`} />
                         </button>
 
-
-
                         <button
                           onClick={() => setSelectedReportType('hardware_list')}
                           className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedReportType === 'hardware_list' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'
@@ -7424,19 +6676,121 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedReportType === 'hardware_list' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'
                             }`} />
                         </button>
+                      </div>
 
-                        <button
-                          onClick={() => setSelectedReportType('quotation')}
-                          className={`w-full text-left p-3 border rounded-xl flex items-center justify-between transition-all cursor-pointer ${selectedReportType === 'quotation' ? 'border-indigo-500 bg-indigo-500/5 text-white' : 'border-slate-900 hover:border-slate-850 text-slate-400'
-                            }`}
-                        >
-                          <div className="space-y-0.5">
-                            <span className="text-xs font-bold block">Quotation & Cost Estimate</span>
-                            <span className="text-[10px] text-slate-500 font-medium">Client price breakdown & terms</span>
+                      {/* Attached Report Images Upload Section */}
+                      <div className="pt-4 border-t border-slate-900 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block">Upload Report Images</span>
+                            <p className="text-[11px] text-slate-500">Upload site photos &amp; blueprints to print in report.</p>
                           </div>
-                          <div className={`w-3.5 h-3.5 rounded-full border border-slate-700 ${selectedReportType === 'quotation' ? 'bg-indigo-500 border-indigo-400' : 'bg-transparent'
-                            }`} />
-                        </button>
+                          {editingDesign.reportImages && editingDesign.reportImages.length > 0 && (
+                            <span className="text-[10px] bg-indigo-500/20 text-indigo-300 font-bold px-2 py-0.5 rounded-full border border-indigo-500/30">
+                              {editingDesign.reportImages.length} {editingDesign.reportImages.length === 1 ? 'Image' : 'Images'}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* File Upload and URL Inputs */}
+                        <div className="space-y-2">
+                          <label className="w-full py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 hover:text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.98]">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{uploadingReportImage ? 'Uploading Image(s)...' : 'Upload Images from Device'}</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/*"
+                              onChange={handleReportImageFileUpload}
+                              disabled={uploadingReportImage}
+                              className="hidden"
+                            />
+                          </label>
+
+                          <div className="flex items-center gap-1.5">
+                            <div className="relative flex-1">
+                              <span className="absolute left-2.5 top-2 text-slate-500">
+                                <Link className="w-3 h-3" />
+                              </span>
+                              <input
+                                type="url"
+                                value={reportImageUrlInput}
+                                onChange={(e) => setReportImageUrlInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddReportImageUrl();
+                                  }
+                                }}
+                                placeholder="Or paste image URL (https://...)"
+                                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-7 pr-2 py-1.5 text-[11px] text-white focus:border-indigo-500 focus:outline-none"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleAddReportImageUrl}
+                              disabled={!reportImageUrlInput.trim()}
+                              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-[11px] font-semibold rounded-lg border border-slate-700 transition cursor-pointer shrink-0 flex items-center gap-1"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Image List / Previews */}
+                        {editingDesign.reportImages && editingDesign.reportImages.length > 0 ? (
+                          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            {editingDesign.reportImages.map((img, idx) => (
+                              <div
+                                key={img.id || idx}
+                                className="p-2 bg-slate-900/60 border border-slate-850 rounded-xl flex items-start gap-2.5 group hover:border-slate-800 transition"
+                              >
+                                <div className="w-14 h-14 bg-slate-950 rounded-lg overflow-hidden shrink-0 border border-slate-800 flex items-center justify-center">
+                                  <img
+                                    src={img.url}
+                                    alt={img.caption || `Image ${idx + 1}`}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <input
+                                    type="text"
+                                    value={img.caption || ''}
+                                    placeholder="Add image caption..."
+                                    onChange={(e) => handleUpdateReportImageCaption(img.id, e.target.value)}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+                                  />
+                                  <div className="flex items-center justify-between text-[9px] text-slate-500">
+                                    <span className="truncate max-w-[120px]">{img.name || `Image #${idx + 1}`}</span>
+                                    {img.uploadedAt && <span>{img.uploadedAt}</span>}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteReportImage(img.id)}
+                                  title="Delete Image"
+                                  className="text-slate-500 hover:text-red-400 p-1 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                onClick={() => updateProperty('reportImages', [])}
+                                className="text-[10px] text-red-400/80 hover:text-red-400 font-semibold cursor-pointer"
+                              >
+                                Clear all images
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-3 border border-dashed border-slate-850 rounded-xl text-center">
+                            <span className="text-[10px] text-slate-500">No custom images attached yet. Uploaded images will appear on the final printed report.</span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Manual Editing Toggle */}
@@ -8843,6 +8197,20 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
           </div>
 
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900/95 border border-indigo-500/60 text-white px-5 py-3.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <Sparkles className="w-4 h-4 text-indigo-400 animate-pulse" />
+          <span className="text-xs font-semibold">{toastMessage}</span>
+          <button
+            onClick={() => setToastMessage(null)}
+            className="text-slate-500 hover:text-white ml-2 p-1"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

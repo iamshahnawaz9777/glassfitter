@@ -37,7 +37,14 @@ import {
   Settings,
   Grid,
   Save,
-  LayoutDashboard
+  LayoutDashboard,
+  Upload,
+  Image as ImageIcon,
+  Star,
+  Eye,
+  Link,
+  ImagePlus,
+  RotateCcw
 } from 'lucide-react';
 
 interface SystemsViewProps {
@@ -53,6 +60,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedTrackFilter, setSelectedTrackFilter] = useState<number | 'all'>('all');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('all');
+  const [selectedSeriesFilter, setSelectedSeriesFilter] = useState<'all' | 'synchro' | 'telescopic' | 'doors' | 'windows'>('all');
   
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -115,8 +123,15 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
     frameDeductionHeightMm: 60,
     hardwareList: [],
     profileList: [],
+    defaultImageUrl: '',
+    imageUrls: [],
     fitterNotes: ''
   });
+
+  // Image Upload and URL State
+  const [uploadingImage, setUploadingImage] = useState<boolean>(false);
+  const [imageUrlInput, setImageUrlInput] = useState<string>('');
+  const [previewImageModal, setPreviewImageModal] = useState<string | null>(null);
 
   // Load systems from DB
   const loadSystems = async () => {
@@ -135,6 +150,73 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
   useEffect(() => {
     loadSystems();
   }, []);
+
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploadingImage(true);
+    try {
+      const uploadedUrls: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const url = await db.uploadImage(file);
+        uploadedUrls.push(url);
+      }
+      setFormState(prev => {
+        const currentList = prev.imageUrls || [];
+        const combined = [...currentList, ...uploadedUrls];
+        const primary = prev.defaultImageUrl || combined[0] || '';
+        return {
+          ...prev,
+          imageUrls: combined,
+          defaultImageUrl: primary
+        };
+      });
+      setSaveSuccessMsg(`Uploaded ${uploadedUrls.length} image(s) successfully!`);
+      setTimeout(() => setSaveSuccessMsg(null), 3000);
+    } catch (err: any) {
+      console.error("Image upload failed:", err);
+      alert(`Failed to upload image: ${err.message || 'Unknown error'}`);
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddImageUrl = () => {
+    if (!imageUrlInput.trim()) return;
+    const urlToAdd = imageUrlInput.trim();
+    setFormState(prev => {
+      const currentList = prev.imageUrls || [];
+      const combined = [...currentList, urlToAdd];
+      const primary = prev.defaultImageUrl || combined[0] || '';
+      return {
+        ...prev,
+        imageUrls: combined,
+        defaultImageUrl: primary
+      };
+    });
+    setImageUrlInput('');
+  };
+
+  const handleSetPrimaryImage = (url: string) => {
+    setFormState(prev => ({
+      ...prev,
+      defaultImageUrl: url
+    }));
+  };
+
+  const handleRemoveImage = (url: string) => {
+    setFormState(prev => {
+      const updatedList = (prev.imageUrls || []).filter(u => u !== url);
+      const newPrimary = prev.defaultImageUrl === url ? (updatedList[0] || '') : prev.defaultImageUrl;
+      return {
+        ...prev,
+        imageUrls: updatedList,
+        defaultImageUrl: newPrimary
+      };
+    });
+  };
 
   const runLiveTestCalculations = () => {
     const W = testW;
@@ -193,6 +275,8 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
         { profileCode: 'SYS-FRAME-01', profileName: 'Outer Track Frame', category: 'Frame', piecesPerWindow: 4 },
         { profileCode: 'SYS-SASH-01', profileName: 'Shutter Sash Rail', category: 'Shutter', piecesPerWindow: 4 }
       ],
+      defaultImageUrl: '',
+      imageUrls: [],
       fitterNotes: 'Ensure 10mm site clearance cushion before cutting outer frame rails.'
     });
     setActiveModalTab('system');
@@ -201,7 +285,11 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
 
   const handleOpenEditModal = (sys: FabricatorSystem) => {
     setEditingSystem(sys);
-    setFormState({ ...sys });
+    setFormState({
+      ...sys,
+      defaultImageUrl: sys.defaultImageUrl || '',
+      imageUrls: sys.imageUrls || (sys.defaultImageUrl ? [sys.defaultImageUrl] : [])
+    });
     if (sys.id === 'sys-telescopic-4516') {
       setTestW(4381);
       setTestH(2946);
@@ -317,6 +405,8 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
       frameDeductionHeightMm: Number(formState.frameDeductionHeightMm) || 60,
       hardwareList: formState.hardwareList || [],
       profileList: formState.profileList || [],
+      defaultImageUrl: formState.defaultImageUrl || (formState.imageUrls && formState.imageUrls[0]) || '',
+      imageUrls: formState.imageUrls || [],
       fitterNotes: formState.fitterNotes || '',
       created_at: formState.created_at || new Date().toISOString()
     };
@@ -351,13 +441,42 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
+  const handleRestoreDefaults = async () => {
+    if (!confirm("Restore all official Synchro and Telescopic systems presets for Doors & Windows?")) return;
+    setLoading(true);
+    try {
+      for (const sys of DEFAULT_FABRICATOR_SYSTEMS) {
+        await db.saveFabricatorSystem(sys);
+      }
+      setSaveSuccessMsg("Synchro & Telescopic systems catalog restored successfully!");
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+      await loadSystems();
+    } catch (err) {
+      console.error("Failed to restore defaults:", err);
+      alert("Failed to reset defaults.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const filteredSystems = systems.filter(sys => {
-    const matchesSearch = sys.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          (sys.description && sys.description.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                          (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes(searchTerm.toLowerCase()));
+    const textToSearch = `${sys.name} ${sys.description || ''} ${sys.seriesBrand || ''}`.toLowerCase();
+    const matchesSearch = searchTerm.trim() === '' || textToSearch.includes(searchTerm.toLowerCase());
     const matchesTrack = selectedTrackFilter === 'all' || sys.tracks === Number(selectedTrackFilter);
     const matchesType = selectedTypeFilter === 'all' || sys.systemType === selectedTypeFilter;
-    return matchesSearch && matchesTrack && matchesType;
+
+    let matchesSeries = true;
+    if (selectedSeriesFilter === 'synchro') {
+      matchesSeries = textToSearch.includes('synchro') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('synchro'));
+    } else if (selectedSeriesFilter === 'telescopic') {
+      matchesSeries = textToSearch.includes('telescopic') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('telescopic'));
+    } else if (selectedSeriesFilter === 'doors') {
+      matchesSeries = sys.systemType === 'Sliding Door' || textToSearch.includes('door');
+    } else if (selectedSeriesFilter === 'windows') {
+      matchesSeries = sys.systemType === 'Sliding Window' || sys.systemType === 'Mesh Combo' || textToSearch.includes('window');
+    }
+
+    return matchesSearch && matchesTrack && matchesType && matchesSeries;
   });
 
   return (
@@ -381,21 +500,85 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-black tracking-tight text-white">Fabricator Systems Directory</h1>
               <span className="bg-emerald-500/20 text-emerald-300 text-xs px-2.5 py-1 rounded-full border border-emerald-500/30 font-semibold flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> Fabricator-Owned Engine v1.0
+                <ShieldCheck className="w-3.5 h-3.5" /> Synchro &amp; Telescopic Millimetric Standards
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              No universal formula assumed. Systems contain company-verified manufacturing knowledge &amp; rules.
+              Complete profile cross-sections, hardware BOMs, and millimeter deduction formulas for Doors &amp; Windows.
             </p>
           </div>
         </div>
 
+        <div className="flex items-center space-x-3">
+          <button
+            onClick={handleRestoreDefaults}
+            title="Reload default Synchro and Telescopic presets"
+            className="flex items-center space-x-1.5 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-2xl transition border border-slate-700 text-xs"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Reset Presets</span>
+          </button>
+          <button
+            onClick={handleOpenAddModal}
+            className="flex items-center justify-center space-x-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95"
+          >
+            <Plus className="w-5 h-5" />
+            <span>Add Fabrication System</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Series Quick Filter Chips */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
-          onClick={handleOpenAddModal}
-          className="flex items-center justify-center space-x-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95"
+          onClick={() => setSelectedSeriesFilter('all')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            selectedSeriesFilter === 'all'
+              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
+              : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+          }`}
         >
-          <Plus className="w-5 h-5" />
-          <span>Add Fabrication System</span>
+          All Systems ({systems.length})
+        </button>
+        <button
+          onClick={() => setSelectedSeriesFilter('synchro')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            selectedSeriesFilter === 'synchro'
+              ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+              : 'bg-slate-900 border border-slate-800 text-emerald-400 hover:text-white'
+          }`}
+        >
+          <span>🔄</span> Synchro Series (Doors &amp; Windows)
+        </button>
+        <button
+          onClick={() => setSelectedSeriesFilter('telescopic')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            selectedSeriesFilter === 'telescopic'
+              ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/20'
+              : 'bg-slate-900 border border-slate-800 text-amber-400 hover:text-white'
+          }`}
+        >
+          <span>🔭</span> Telescopic Series (Doors &amp; Windows)
+        </button>
+        <button
+          onClick={() => setSelectedSeriesFilter('doors')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            selectedSeriesFilter === 'doors'
+              ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
+              : 'bg-slate-900 border border-slate-800 text-blue-400 hover:text-white'
+          }`}
+        >
+          <span>🚪</span> Doors Only
+        </button>
+        <button
+          onClick={() => setSelectedSeriesFilter('windows')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+            selectedSeriesFilter === 'windows'
+              ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/20'
+              : 'bg-slate-900 border border-slate-800 text-purple-400 hover:text-white'
+          }`}
+        >
+          <span>🪟</span> Windows Only
         </button>
       </div>
 
@@ -480,14 +663,34 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
                   {/* Title & Series */}
                   <div
                     onClick={() => handleOpenEditModal(sys)}
-                    className="cursor-pointer group/title"
+                    className="cursor-pointer group/title space-y-2"
                   >
+                    {/* Default Image Thumbnail if present */}
+                    {(sys.defaultImageUrl || (sys.imageUrls && sys.imageUrls.length > 0)) && (
+                      <div className="h-28 w-full bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden relative group/img">
+                        <img
+                          src={sys.defaultImageUrl || (sys.imageUrls && sys.imageUrls[0])}
+                          alt={sys.name}
+                          className="w-full h-full object-cover group-hover/img:scale-105 transition-all duration-300"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent flex items-end justify-between p-2 text-[10px]">
+                          <span className="bg-slate-900/80 backdrop-blur-md text-slate-200 border border-slate-700/60 px-2 py-0.5 rounded-md font-semibold flex items-center gap-1">
+                            <ImageIcon className="w-3 h-3 text-indigo-400" />
+                            <span>{sys.imageUrls?.length || 1} Image{(sys.imageUrls?.length || 1) > 1 ? 's' : ''}</span>
+                          </span>
+                          <span className="text-[9px] text-indigo-300 font-semibold bg-indigo-950/80 px-2 py-0.5 rounded border border-indigo-500/30">
+                            Report Hero
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     <h3 className="text-lg font-bold text-white group-hover/title:text-indigo-400 transition flex items-center justify-between">
                       <span>{sys.name}</span>
                       <Edit3 className="w-4 h-4 text-indigo-400/60 group-hover/title:text-indigo-400" />
                     </h3>
                     <p className="text-xs text-indigo-300/80 font-mono mt-0.5">{sys.seriesBrand || 'Custom Profile Series'}</p>
-                    <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
                       {sys.description || 'System fabrication rule set.'}
                     </p>
                   </div>
@@ -739,6 +942,149 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
                       placeholder="Manufacturing knowledge notes, track allocation rules, gasket practices..."
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:border-indigo-500"
                     />
+                  </div>
+
+                  {/* UPLOAD DEFAULT IMAGE & BLUEPRINTS SECTION */}
+                  <div className="bg-slate-950/80 border border-slate-800/90 rounded-2xl p-5 space-y-4 shadow-inner">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                      <div>
+                        <h4 className="text-xs font-bold text-indigo-400 flex items-center gap-1.5 uppercase tracking-wider">
+                          <ImageIcon className="w-4 h-4 text-indigo-400" />
+                          <span>System Default Images &amp; Technical Elevation Blueprints</span>
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Upload elevation photos, cross-section drawings, or catalog renders. The primary image will be displayed on client reports and production BOQs.
+                        </p>
+                      </div>
+
+                      {/* File Upload Trigger */}
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold cursor-pointer transition shadow-md shadow-indigo-600/20 active:scale-95 shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingImage ? 'Uploading...' : 'Upload Image(s)'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/*"
+                          onChange={handleImageFileUpload}
+                          disabled={uploadingImage}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Direct URL Input fallback */}
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <span className="absolute left-3 top-2.5 text-slate-500">
+                          <Link className="w-3.5 h-3.5" />
+                        </span>
+                        <input
+                          type="url"
+                          value={imageUrlInput}
+                          onChange={(e) => setImageUrlInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddImageUrl();
+                            }
+                          }}
+                          placeholder="Or paste direct image URL (https://...)"
+                          className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:border-indigo-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddImageUrl}
+                        disabled={!imageUrlInput.trim()}
+                        className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add URL</span>
+                      </button>
+                    </div>
+
+                    {/* Images Gallery / Previews */}
+                    {(formState.imageUrls && formState.imageUrls.length > 0) ? (
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-semibold text-slate-400 block">
+                          Attached Reference Images ({formState.imageUrls.length}):
+                        </span>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                          {formState.imageUrls.map((url, imgIdx) => {
+                            const isPrimary = formState.defaultImageUrl === url || (!formState.defaultImageUrl && imgIdx === 0);
+                            return (
+                              <div
+                                key={imgIdx}
+                                className={`group relative bg-slate-900 border rounded-2xl overflow-hidden shadow-md transition-all ${
+                                  isPrimary
+                                    ? 'border-indigo-500 shadow-indigo-500/10 ring-2 ring-indigo-500/20'
+                                    : 'border-slate-800 hover:border-slate-700'
+                                }`}
+                              >
+                                <div className="h-28 w-full bg-slate-950 flex items-center justify-center overflow-hidden relative">
+                                  <img
+                                    src={url}
+                                    alt={`System reference ${imgIdx + 1}`}
+                                    className="h-full w-full object-cover group-hover:scale-105 transition-all duration-300"
+                                    onError={(e) => {
+                                      // Fallback on broken image
+                                      (e.target as HTMLElement).style.display = 'none';
+                                    }}
+                                  />
+                                  {isPrimary && (
+                                    <span className="absolute top-2 left-2 bg-indigo-600/90 backdrop-blur-md text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow">
+                                      <Star className="w-2.5 h-2.5 fill-white" /> Primary (Report Hero)
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewImageModal(url)}
+                                    className="absolute bottom-2 right-2 p-1.5 bg-slate-900/80 hover:bg-slate-900 text-slate-300 hover:text-white rounded-lg opacity-0 group-hover:opacity-100 transition shadow"
+                                    title="View Full Size"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                  </button>
+                                </div>
+
+                                <div className="p-2 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between text-[10px]">
+                                  {!isPrimary ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetPrimaryImage(url)}
+                                      className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 cursor-pointer"
+                                      title="Set as primary default image for reports"
+                                    >
+                                      <Star className="w-3 h-3" /> Set Default
+                                    </button>
+                                  ) : (
+                                    <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                                      <Check className="w-3 h-3" /> Default Active
+                                    </span>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveImage(url)}
+                                    className="text-slate-500 hover:text-rose-400 p-1 hover:bg-rose-500/10 rounded transition cursor-pointer"
+                                    title="Delete image"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="border border-dashed border-slate-800/80 rounded-2xl p-6 text-center text-slate-500 space-y-2 bg-slate-950/40">
+                        <ImagePlus className="w-8 h-8 mx-auto text-slate-600" />
+                        <p className="text-xs">No default technical images uploaded yet.</p>
+                        <p className="text-[10px] text-slate-500">
+                          Upload architectural elevation blueprints, profile cross-sections, or finished installation photos to automatically enrich client documents.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1271,6 +1617,28 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* FULL SIZE IMAGE PREVIEW MODAL */}
+      {previewImageModal && (
+        <div
+          onClick={() => setPreviewImageModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 animate-in fade-in cursor-zoom-out"
+        >
+          <div className="relative max-w-4xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl p-2 shadow-2xl flex flex-col items-center">
+            <button
+              onClick={() => setPreviewImageModal(null)}
+              className="absolute top-4 right-4 p-2 bg-slate-950/80 hover:bg-slate-950 text-white rounded-full z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={previewImageModal}
+              alt="Full size system blueprint"
+              className="max-h-[82vh] max-w-full rounded-2xl object-contain"
+            />
           </div>
         </div>
       )}
