@@ -39,6 +39,7 @@ import {
   Save,
   LayoutDashboard,
   Upload,
+  Download,
   Image as ImageIcon,
   Star,
   Eye,
@@ -441,6 +442,289 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
     setTimeout(() => setSaveSuccessMsg(null), 4000);
   };
 
+  // Robust RFC-4180 CSV parser supporting quotes, newlines, and commas inside cells
+  const parseFullCSV = (text: string): Record<string, string>[] => {
+    const rows: string[][] = [];
+    let currentRow: string[] = [];
+    let currentField = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      const nextChar = text[i + 1];
+
+      if (inQuotes) {
+        if (char === '"') {
+          if (nextChar === '"') {
+            currentField += '"';
+            i++; // skip escaped quote
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentField += char;
+        }
+      } else {
+        if (char === '"') {
+          inQuotes = true;
+        } else if (char === ',') {
+          currentRow.push(currentField);
+          currentField = '';
+        } else if (char === '\r') {
+          if (nextChar === '\n') {
+            i++;
+          }
+          currentRow.push(currentField);
+          currentField = '';
+          if (currentRow.length > 0 && !(currentRow.length === 1 && currentRow[0] === '')) {
+            rows.push(currentRow);
+          }
+          currentRow = [];
+        } else if (char === '\n') {
+          currentRow.push(currentField);
+          currentField = '';
+          if (currentRow.length > 0 && !(currentRow.length === 1 && currentRow[0] === '')) {
+            rows.push(currentRow);
+          }
+          currentRow = [];
+        } else {
+          currentField += char;
+        }
+      }
+    }
+
+    if (currentField !== '' || currentRow.length > 0) {
+      currentRow.push(currentField);
+      if (currentRow.length > 0 && !(currentRow.length === 1 && currentRow[0] === '')) {
+        rows.push(currentRow);
+      }
+    }
+
+    if (rows.length === 0) return [];
+
+    const rawHeaders = rows[0].map(h => h.trim().replace(/^["']|["']$/g, ''));
+    const normalizedHeaders = rawHeaders.map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const dataRows = rows.slice(1);
+    const results: Record<string, string>[] = [];
+
+    for (const r of dataRows) {
+      if (r.every(val => val.trim() === '')) continue;
+      const record: Record<string, string> = {};
+      normalizedHeaders.forEach((headerKey, idx) => {
+        record[headerKey] = r[idx] !== undefined ? r[idx] : '';
+      });
+      results.push(record);
+    }
+    return results;
+  };
+
+  const escapeCSV = (val: any): string => {
+    if (val === null || val === undefined) return '""';
+    if (typeof val === 'object') {
+      const jsonStr = JSON.stringify(val);
+      return `"${jsonStr.replace(/"/g, '""')}"`;
+    }
+    const str = String(val);
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
+  const handleExportSystemsCSV = () => {
+    if (systems.length === 0) {
+      alert("No systems found to export.");
+      return;
+    }
+
+    const columns: { key: keyof FabricatorSystem; label: string }[] = [
+      { key: 'id', label: 'id' },
+      { key: 'name', label: 'name' },
+      { key: 'description', label: 'description' },
+      { key: 'tracks', label: 'tracks' },
+      { key: 'systemType', label: 'systemType' },
+      { key: 'seriesBrand', label: 'seriesBrand' },
+      { key: 'defaultWidthMm', label: 'defaultWidthMm' },
+      { key: 'defaultHeightMm', label: 'defaultHeightMm' },
+      { key: 'minWidthMm', label: 'minWidthMm' },
+      { key: 'maxWidthMm', label: 'maxWidthMm' },
+      { key: 'minHeightMm', label: 'minHeightMm' },
+      { key: 'maxHeightMm', label: 'maxHeightMm' },
+      { key: 'applyToleranceDefault', label: 'applyToleranceDefault' },
+      { key: 'shutterWidthFormula', label: 'shutterWidthFormula' },
+      { key: 'shutterHeightFormula', label: 'shutterHeightFormula' },
+      { key: 'glassWidthFormula', label: 'glassWidthFormula' },
+      { key: 'glassHeightFormula', label: 'glassHeightFormula' },
+      { key: 'meshWidthFormula', label: 'meshWidthFormula' },
+      { key: 'meshHeightFormula', label: 'meshHeightFormula' },
+      { key: 'outerFrameWidthFormula', label: 'outerFrameWidthFormula' },
+      { key: 'outerFrameHeightFormula', label: 'outerFrameHeightFormula' },
+      { key: 'glassDeductionConstant', label: 'glassDeductionConstant' },
+      { key: 'frameDeductionWidthMm', label: 'frameDeductionWidthMm' },
+      { key: 'frameDeductionHeightMm', label: 'frameDeductionHeightMm' },
+      { key: 'hardwareList', label: 'hardwareList' },
+      { key: 'profileList', label: 'profileList' },
+      { key: 'defaultImageUrl', label: 'defaultImageUrl' },
+      { key: 'imageUrls', label: 'imageUrls' },
+      { key: 'fitterNotes', label: 'fitterNotes' },
+      { key: 'isDefaultPreset', label: 'isDefaultPreset' },
+      { key: 'created_at', label: 'created_at' }
+    ];
+
+    const headerRow = columns.map(c => `"${c.label}"`).join(',');
+    const dataRows = systems.map(sys => {
+      return columns.map(c => escapeCSV(sys[c.key])).join(',');
+    });
+
+    const csvContent = [headerRow, ...dataRows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    link.setAttribute('download', `fabricator_systems_backup_${dateStr}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setSaveSuccessMsg(`Exported ${systems.length} systems to CSV backup!`);
+    setTimeout(() => setSaveSuccessMsg(null), 3000);
+  };
+
+  const handleImportSystemsCSV = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const text = evt.target?.result as string;
+      if (!text || !text.trim()) {
+        alert("Selected CSV file is empty.");
+        return;
+      }
+
+      try {
+        const records = parseFullCSV(text);
+        if (records.length === 0) {
+          alert("No system records found in CSV file.");
+          return;
+        }
+
+        const importedSystems: FabricatorSystem[] = [];
+
+        for (const raw of records) {
+          const name = raw.name || raw.systemname || '';
+          if (!name.trim()) continue;
+
+          let hardwareList: CustomSystemHardware[] = [];
+          const hwRaw = raw.hardwarelist || raw.hardware || raw.hardwarebom;
+          if (hwRaw) {
+            try {
+              const parsed = JSON.parse(hwRaw);
+              if (Array.isArray(parsed)) hardwareList = parsed;
+            } catch (err) {
+              console.warn("Could not parse hardware list JSON:", err);
+            }
+          }
+
+          let profileList: CustomSystemProfileMapping[] = [];
+          const profRaw = raw.profilelist || raw.profiles;
+          if (profRaw) {
+            try {
+              const parsed = JSON.parse(profRaw);
+              if (Array.isArray(parsed)) profileList = parsed;
+            } catch (err) {
+              console.warn("Could not parse profile list JSON:", err);
+            }
+          }
+
+          let imageUrls: string[] = [];
+          const imgRaw = raw.imageurls || raw.images;
+          if (imgRaw) {
+            try {
+              const parsed = JSON.parse(imgRaw);
+              if (Array.isArray(parsed)) imageUrls = parsed;
+            } catch {
+              if (imgRaw.includes(';')) {
+                imageUrls = imgRaw.split(';').map(s => s.trim()).filter(Boolean);
+              } else if (imgRaw.includes(',')) {
+                imageUrls = imgRaw.split(',').map(s => s.trim()).filter(Boolean);
+              } else if (imgRaw.trim()) {
+                imageUrls = [imgRaw.trim()];
+              }
+            }
+          }
+
+          const defaultImageUrl = raw.defaultimageurl || raw.imageurl || raw.image || (imageUrls[0] || '');
+          if (defaultImageUrl && !imageUrls.includes(defaultImageUrl)) {
+            imageUrls.unshift(defaultImageUrl);
+          }
+
+          const sys: FabricatorSystem = {
+            id: raw.id || `sys-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+            name: name.trim(),
+            description: raw.description || raw.desc || '',
+            tracks: Number(raw.tracks || raw.trackcount) || 2,
+            systemType: (raw.systemtype || raw.type || 'Sliding Window') as any,
+            seriesBrand: raw.seriesbrand || raw.series || raw.brand || 'Custom Fabricator System',
+            defaultWidthMm: Number(raw.defaultwidthmm || raw.width) || 1500,
+            defaultHeightMm: Number(raw.defaultheightmm || raw.height) || 1200,
+            minWidthMm: raw.minwidthmm ? Number(raw.minwidthmm) : 600,
+            maxWidthMm: raw.maxwidthmm ? Number(raw.maxwidthmm) : 3600,
+            minHeightMm: raw.minheightmm ? Number(raw.minheightmm) : 500,
+            maxHeightMm: raw.maxheightmm ? Number(raw.maxheightmm) : 2600,
+            applyToleranceDefault: raw.applytolerancedefault !== undefined ? (raw.applytolerancedefault === 'true' || raw.applytolerancedefault === '1') : true,
+            shutterWidthFormula: raw.shutterwidthformula || raw.sashwidthformula || '(W - 10) / 2',
+            shutterHeightFormula: raw.shutterheightformula || raw.sashheightformula || 'H - 60',
+            glassWidthFormula: raw.glasswidthformula || 'ShutterW - 90',
+            glassHeightFormula: raw.glassheightformula || 'ShutterH - 90',
+            meshWidthFormula: raw.meshwidthformula || '',
+            meshHeightFormula: raw.meshheightformula || '',
+            outerFrameWidthFormula: raw.outerframewidthformula || 'W',
+            outerFrameHeightFormula: raw.outerframeheightformula || 'H',
+            glassDeductionConstant: Number(raw.glassdeductionconstant || raw.glassdeduction) || 90,
+            frameDeductionWidthMm: raw.framedeductionwidthmm !== undefined && raw.framedeductionwidthmm !== '' ? Number(raw.framedeductionwidthmm) : 10,
+            frameDeductionHeightMm: raw.framedeductionheightmm !== undefined && raw.framedeductionheightmm !== '' ? Number(raw.framedeductionheightmm) : 60,
+            hardwareList,
+            profileList,
+            defaultImageUrl,
+            imageUrls,
+            fitterNotes: raw.fitternotes || raw.notes || '',
+            isDefaultPreset: raw.isdefaultpreset === 'true' || raw.isdefaultpreset === '1',
+            created_at: raw.createdat || raw.created_at || new Date().toISOString()
+          };
+
+          importedSystems.push(sys);
+        }
+
+        if (importedSystems.length === 0) {
+          alert("Could not find any valid system definitions in the file.");
+          return;
+        }
+
+        const confirmed = window.confirm(
+          `Found ${importedSystems.length} system(s) in CSV backup.\n\n` +
+          `Do you want to import and save them to your directory?`
+        );
+        if (!confirmed) return;
+
+        setLoading(true);
+        for (const sys of importedSystems) {
+          await db.saveFabricatorSystem(sys);
+        }
+
+        setSaveSuccessMsg(`Successfully imported ${importedSystems.length} systems from CSV!`);
+        setTimeout(() => setSaveSuccessMsg(null), 4000);
+        await loadSystems();
+      } catch (err: any) {
+        console.error("CSV import error:", err);
+        alert(`Failed to import CSV: ${err.message || err}`);
+      } finally {
+        setLoading(false);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   const handleRestoreDefaults = async () => {
     if (!confirm("Restore all official Synchro and Telescopic systems presets for Doors & Windows?")) return;
     setLoading(true);
@@ -467,13 +751,13 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
 
     let matchesSeries = true;
     if (selectedSeriesFilter === 'synchro') {
-      matchesSeries = textToSearch.includes('synchro') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('synchro'));
+      matchesSeries = Boolean(textToSearch.includes('synchro') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('synchro')));
     } else if (selectedSeriesFilter === 'telescopic') {
-      matchesSeries = textToSearch.includes('telescopic') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('telescopic'));
+      matchesSeries = Boolean(textToSearch.includes('telescopic') || (sys.seriesBrand && sys.seriesBrand.toLowerCase().includes('telescopic')));
     } else if (selectedSeriesFilter === 'doors') {
-      matchesSeries = sys.systemType === 'Sliding Door' || textToSearch.includes('door');
+      matchesSeries = Boolean(sys.systemType === 'Sliding Door' || textToSearch.includes('door'));
     } else if (selectedSeriesFilter === 'windows') {
-      matchesSeries = sys.systemType === 'Sliding Window' || sys.systemType === 'Mesh Combo' || textToSearch.includes('window');
+      matchesSeries = Boolean(sys.systemType === 'Sliding Window' || sys.systemType === 'Mesh Combo' || textToSearch.includes('window'));
     }
 
     return matchesSearch && matchesTrack && matchesType && matchesSeries;
@@ -509,18 +793,43 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Export CSV Button */}
+          <button
+            onClick={handleExportSystemsCSV}
+            title="Export all systems to a CSV backup file"
+            className="flex items-center space-x-1.5 px-3.5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-emerald-400 font-semibold rounded-2xl transition border border-slate-700 text-xs shadow-md active:scale-95 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-emerald-400" />
+            <span>Export CSV</span>
+          </button>
+
+          {/* Import CSV Button */}
+          <label
+            title="Import & restore systems from CSV backup file"
+            className="flex items-center space-x-1.5 px-3.5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-cyan-400 font-semibold rounded-2xl transition border border-slate-700 text-xs shadow-md active:scale-95 cursor-pointer"
+          >
+            <Upload className="w-4 h-4 text-cyan-400" />
+            <span>Import CSV</span>
+            <input
+              type="file"
+              accept=".csv"
+              onChange={handleImportSystemsCSV}
+              className="hidden"
+            />
+          </label>
+
           <button
             onClick={handleRestoreDefaults}
             title="Reload default Synchro and Telescopic presets"
-            className="flex items-center space-x-1.5 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-2xl transition border border-slate-700 text-xs"
+            className="flex items-center space-x-1.5 px-3.5 py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold rounded-2xl transition border border-slate-700 text-xs shadow-md active:scale-95 cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4 text-amber-400" />
             <span>Reset Presets</span>
           </button>
           <button
             onClick={handleOpenAddModal}
-            className="flex items-center justify-center space-x-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95"
+            className="flex items-center justify-center space-x-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl transition shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95 cursor-pointer"
           >
             <Plus className="w-5 h-5" />
             <span>Add Fabrication System</span>

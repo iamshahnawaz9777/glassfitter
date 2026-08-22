@@ -3860,156 +3860,156 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     }
   };
 
-  // Report Sheets Content Render Component
-  const renderReportView = (d: Design) => {
-    const report = getCompiledReport(d);
+  // ── Shared profile-optimization helpers (used by both renderReportView and renderProjectMasterReportView) ──
 
-    const getProfileWeight = (code: string): number => {
-      const codeUpper = code.toUpperCase();
-      if (codeUpper === 'APTS-T1') return 1.160;
-      if (codeUpper === 'APTS-TB-4516') return 0.840;
-      if (codeUpper === 'APTS-SP-4516') return 0.680;
-      if (codeUpper === 'APTS-1411') return 0.090;
-      if (codeUpper === 'APTS-TC-T1') return 0.400;
-
-      // Nakoda series lookup
-      for (const series of NAKODA_PROFILE_SAMPLES) {
-        const matched = series.profiles.find(p => p.code.toUpperCase() === codeUpper);
-        if (matched) {
-          return parseFloat((matched.weightPer16ftKg / 4.8768).toFixed(3));
-        }
+  const getProfileWeight = (code: string): number => {
+    const codeUpper = code.toUpperCase();
+    if (codeUpper === 'APTS-T1') return 1.160;
+    if (codeUpper === 'APTS-TB-4516') return 0.840;
+    if (codeUpper === 'APTS-SP-4516') return 0.680;
+    if (codeUpper === 'APTS-1411') return 0.090;
+    if (codeUpper === 'APTS-TC-T1') return 0.400;
+    for (const series of NAKODA_PROFILE_SAMPLES) {
+      const matched = series.profiles.find(p => p.code.toUpperCase() === codeUpper);
+      if (matched) {
+        return parseFloat((matched.weightPer16ftKg / 4.8768).toFixed(3));
       }
-
-      if (codeUpper.includes('TRACK') || codeUpper.includes('FRAME')) return 1.100;
-      if (codeUpper.includes('SHUTTER') || codeUpper.includes('SASH')) return 0.800;
-      if (codeUpper.includes('INTERLOCK')) return 0.600;
-      return 0.500;
-    };
-
-    interface CutPiece {
-      label: string;
-      length: number;
     }
+    if (codeUpper.includes('TRACK') || codeUpper.includes('FRAME')) return 1.100;
+    if (codeUpper.includes('SHUTTER') || codeUpper.includes('SASH')) return 0.800;
+    if (codeUpper.includes('INTERLOCK')) return 0.600;
+    return 0.500;
+  };
 
-    interface OptimizedBar {
-      bar_index: number;
-      cuts: CutPiece[];
-      used_length: number;
-      remaining_length: number;
-    }
+  interface CutPiece {
+    label: string;
+    length: number;
+  }
 
-    interface ProfileOptResult {
-      code: string;
-      desc: string;
-      weight_per_meter: number;
-      bars: OptimizedBar[];
-      total_bars: number;
-      total_cuts: number;
-      reusable_rest_mm: number;
-      reusable_kg: number;
-      scrap_mm: number;
-      scrap_kg: number;
-      wastage_pct: number;
-      opt_waste_pct: number;
-    }
+  interface OptimizedBar {
+    bar_index: number;
+    cuts: CutPiece[];
+    used_length: number;
+    remaining_length: number;
+  }
 
-    const optimizeProfilesFFD = (profilesList: any[], designQty: number): ProfileOptResult[] => {
-      const stock_length = 5487.0;
-      const cutting_tolerance = 10.0;
-      const saw_kerf = 10.0;
-      const reusable_threshold = 800.0;
-      const usable_bar_length = stock_length - cutting_tolerance;
+  interface ProfileOptResult {
+    code: string;
+    desc: string;
+    weight_per_meter: number;
+    bars: OptimizedBar[];
+    total_bars: number;
+    total_cuts: number;
+    reusable_rest_mm: number;
+    reusable_kg: number;
+    scrap_mm: number;
+    scrap_kg: number;
+    wastage_pct: number;
+    opt_waste_pct: number;
+  }
 
-      const groups: Record<string, { desc: string; code: string; cuts: CutPiece[] }> = {};
+  const optimizeProfilesFFD = (profilesList: any[], designQty: number): ProfileOptResult[] => {
+    const stock_length = 5487.0;
+    const cutting_tolerance = 10.0;
+    const saw_kerf = 10.0;
+    const reusable_threshold = 800.0;
+    const usable_bar_length = stock_length - cutting_tolerance;
 
-      profilesList.forEach(p => {
-        const totalQty = p.qty * designQty;
-        if (!groups[p.code]) {
-          groups[p.code] = {
-            desc: p.desc,
-            code: p.code,
-            cuts: []
-          };
+    const groups: Record<string, { desc: string; code: string; cuts: CutPiece[] }> = {};
+
+    profilesList.forEach(p => {
+      const totalQty = p.qty * designQty;
+      if (!groups[p.code]) {
+        groups[p.code] = {
+          desc: p.desc,
+          code: p.code,
+          cuts: []
+        };
+      }
+      for (let i = 0; i < totalQty; i++) {
+        groups[p.code].cuts.push({
+          label: `${p.pos || 'Cut'}-${i + 1}`,
+          length: p.dim
+        });
+      }
+    });
+
+    return Object.values(groups).map(group => {
+      const pieces = [...group.cuts];
+      pieces.sort((a, b) => b.length - a.length);
+
+      const bars: OptimizedBar[] = [];
+
+      pieces.forEach(piece => {
+        let placed = false;
+        const needed = piece.length;
+
+        for (const bar of bars) {
+          const kerf_needed = bar.cuts.length > 0 ? saw_kerf : 0;
+          if (bar.remaining_length >= (needed + kerf_needed)) {
+            bar.cuts.push(piece);
+            bar.used_length += (needed + kerf_needed);
+            bar.remaining_length -= (needed + kerf_needed);
+            placed = true;
+            break;
+          }
         }
 
-        for (let i = 0; i < totalQty; i++) {
-          groups[p.code].cuts.push({
-            label: `${p.pos || 'Cut'}-${i + 1}`,
-            length: p.dim
+        if (!placed) {
+          bars.push({
+            bar_index: bars.length + 1,
+            cuts: [piece],
+            used_length: needed,
+            remaining_length: usable_bar_length - needed
           });
         }
       });
 
-      return Object.values(groups).map(group => {
-        const pieces = [...group.cuts];
-        pieces.sort((a, b) => b.length - a.length);
+      const total_bars = bars.length;
+      const total_cuts = pieces.length;
+      let reusable_rest_mm = 0;
 
-        const bars: OptimizedBar[] = [];
-
-        pieces.forEach(piece => {
-          let placed = false;
-          const needed = piece.length;
-
-          for (const bar of bars) {
-            const kerf_needed = bar.cuts.length > 0 ? saw_kerf : 0;
-            if (bar.remaining_length >= (needed + kerf_needed)) {
-              bar.cuts.push(piece);
-              bar.used_length += (needed + kerf_needed);
-              bar.remaining_length -= (needed + kerf_needed);
-              placed = true;
-              break;
-            }
-          }
-
-          if (!placed) {
-            bars.push({
-              bar_index: bars.length + 1,
-              cuts: [piece],
-              used_length: needed,
-              remaining_length: usable_bar_length - needed
-            });
-          }
-        });
-
-        const total_bars = bars.length;
-        const total_cuts = pieces.length;
-        let reusable_rest_mm = 0;
-
-        bars.forEach(bar => {
-          const rest = bar.remaining_length;
-          if (rest >= reusable_threshold) {
-            reusable_rest_mm += rest;
-          }
-        });
-
-        const weight_per_meter = getProfileWeight(group.code);
-        const total_purchased_mm = total_bars * stock_length;
-        const total_used_net_mm = pieces.reduce((sum, p) => sum + p.length, 0);
-
-        const reusable_kg = (reusable_rest_mm / 1000) * weight_per_meter;
-        const total_wastage_mm = total_purchased_mm - total_used_net_mm;
-        const scrap_mm_total = total_wastage_mm - reusable_rest_mm;
-        const scrap_kg = (scrap_mm_total / 1000) * weight_per_meter;
-
-        const wastage_pct = total_purchased_mm > 0 ? (total_wastage_mm / total_purchased_mm) * 100 : 0;
-        const opt_waste_pct = total_purchased_mm > 0 ? (scrap_mm_total / total_purchased_mm) * 100 : 0;
-
-        return {
-          code: group.code,
-          desc: group.desc,
-          weight_per_meter,
-          bars,
-          total_bars,
-          total_cuts,
-          reusable_rest_mm,
-          reusable_kg: parseFloat(reusable_kg.toFixed(3)),
-          scrap_mm: scrap_mm_total,
-          scrap_kg: parseFloat(scrap_kg.toFixed(3)),
-          wastage_pct: parseFloat(wastage_pct.toFixed(2)),
-          opt_waste_pct: parseFloat(opt_waste_pct.toFixed(2))
-        };
+      bars.forEach(bar => {
+        const rest = bar.remaining_length;
+        if (rest >= reusable_threshold) {
+          reusable_rest_mm += rest;
+        }
       });
-    };
+
+      const weight_per_meter = getProfileWeight(group.code);
+      const total_purchased_mm = total_bars * stock_length;
+      const total_used_net_mm = pieces.reduce((sum, p) => sum + p.length, 0);
+
+      const reusable_kg = (reusable_rest_mm / 1000) * weight_per_meter;
+      const total_wastage_mm = total_purchased_mm - total_used_net_mm;
+      const scrap_mm_total = total_wastage_mm - reusable_rest_mm;
+      const scrap_kg = (scrap_mm_total / 1000) * weight_per_meter;
+
+      const wastage_pct = total_purchased_mm > 0 ? (total_wastage_mm / total_purchased_mm) * 100 : 0;
+      const opt_waste_pct = total_purchased_mm > 0 ? (scrap_mm_total / total_purchased_mm) * 100 : 0;
+
+      return {
+        code: group.code,
+        desc: group.desc,
+        weight_per_meter,
+        bars,
+        total_bars,
+        total_cuts,
+        reusable_rest_mm,
+        reusable_kg: parseFloat(reusable_kg.toFixed(3)),
+        scrap_mm: scrap_mm_total,
+        scrap_kg: parseFloat(scrap_kg.toFixed(3)),
+        wastage_pct: parseFloat(wastage_pct.toFixed(2)),
+        opt_waste_pct: parseFloat(opt_waste_pct.toFixed(2))
+      };
+    });
+  };
+
+  // Report Sheets Content Render Component
+  const renderReportView = (d: Design) => {
+    const report = getCompiledReport(d);
+
+    // getProfileWeight and optimizeProfilesFFD are now component-level helpers (defined above renderReportView)
 
     /*
     interface PlacedGlassPane {
@@ -5568,27 +5568,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       });
     });
 
-    // Profile weights helper
-    const getProfileWeight = (code: string): number => {
-      const codeUpper = code.toUpperCase();
-      if (codeUpper === 'APTS-T1') return 1.160;
-      if (codeUpper === 'APTS-TB-4516') return 0.840;
-      if (codeUpper === 'APTS-SP-4516') return 0.680;
-      if (codeUpper === 'APTS-1411') return 0.090;
-      if (codeUpper === 'APTS-TC-T1') return 0.400;
-
-      for (const series of NAKODA_PROFILE_SAMPLES) {
-        const matched = series.profiles.find(p => p.code.toUpperCase() === codeUpper);
-        if (matched) {
-          return parseFloat((matched.weightPer16ftKg / 4.8768).toFixed(3));
-        }
-      }
-
-      if (codeUpper.includes('TRACK') || codeUpper.includes('FRAME')) return 1.100;
-      if (codeUpper.includes('SHUTTER') || codeUpper.includes('SASH')) return 0.800;
-      if (codeUpper.includes('INTERLOCK')) return 0.600;
-      return 0.500;
-    };
+    // Profile weights helper (uses component-level getProfileWeight)
 
     // Profiles aggregated by code
     const profileAggregates: Record<string, { desc: string; code: string; totalCutsQty: number; totalMm: number; cuts: { dim: number; qty: number; designName: string; pos: string }[] }> = {};
