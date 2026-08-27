@@ -2,13 +2,13 @@ import { useState, useEffect } from 'react';
 import { AuthScreen } from './views/AuthScreen';
 import { Dashboard } from './views/Dashboard';
 import { AssemblySteps } from './views/AssemblySteps';
-import { TemplateConfig } from './views/TemplateConfig';
 import { WarehouseStore } from './views/WarehouseStore';
 import { QuickConverters } from './views/QuickConverters';
 import SettingsView from './views/Settings';
 import { Designs } from './views/Designs';
 import { GlassCutTool } from './views/GlassCutTool';
 import { SystemsView } from './views/Systems';
+import { AiProfileOptimizer } from './views/AiProfileOptimizer';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
 import { GlobalAiFitterDrawer } from './components/GlobalAiFitterDrawer';
@@ -32,7 +32,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Layers,
-  Bot
+  Bot,
+  BrainCircuit
 } from 'lucide-react';
 
 interface User {
@@ -131,10 +132,10 @@ export default function App() {
     { id: 'dashboard', label: 'Fitter Dashboard', icon: LayoutDashboard },
     { id: 'ai-designer', label: 'AI Design Studio', icon: Bot },
     { id: 'assembly', label: 'Live Assembly Steps', icon: ListOrdered },
-    { id: 'configurator', label: 'Template Configurator', icon: SlidersHorizontal },
     { id: 'warehouse', label: 'Warehouse Store Hub', icon: Warehouse },
     { id: 'converters', label: 'Quick Converters Grid', icon: Grid3X3 },
     { id: 'our-systems', label: 'Our Systems', icon: Layers },
+    { id: 'ai-profile-optimizer', label: 'AI Profile Optimization', icon: BrainCircuit },
     { id: 'designs', label: 'Designs Studio', icon: Ruler },
     { id: 'glass-cut-tool', label: 'Glass Cutting Tool', icon: Scissors },
     { id: 'settings', label: 'System Settings', icon: Settings },
@@ -431,8 +432,6 @@ export default function App() {
         );
       case 'assembly':
         return <AssemblySteps {...props} />;
-      case 'configurator':
-        return <TemplateConfig {...props} />;
       case 'warehouse':
         return <WarehouseStore />;
       case 'converters':
@@ -465,6 +464,8 @@ export default function App() {
             setIsAppFullScreen={setIsDesignsFullScreen}
           />
         );
+      case 'ai-profile-optimizer':
+        return <AiProfileOptimizer />;
       case 'glass-cut-tool':
         return <GlassCutTool />;
       case 'settings':
