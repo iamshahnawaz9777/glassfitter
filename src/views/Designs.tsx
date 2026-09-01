@@ -4024,6 +4024,268 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     });
   };
 
+  // Helper to compute individual shutter weights for technical specifications table
+  const getShutterWeightsString = (d: Design, paneWidths: number[]): string => {
+    const glassThickness = parseFloat(d.glass) || 8;
+    const paneHeight = Math.max(100, d.height - (d.thicknessTop || d.profileWidth || 45) - (d.thicknessBottom || d.profileWidth || 45) + 24);
+    
+    return paneWidths.map((pw, i) => {
+      const glassArea = (pw / 1000) * (paneHeight / 1000);
+      const glassKg = glassArea * glassThickness * 2.5; // float glass density 2.5 kg/m2/mm
+      const profileKg = ((pw * 2 + paneHeight * 2) / 1000) * 0.84;
+      const hwKg = 1.2;
+      const totalKg = glassKg + profileKg + hwKg;
+      return `S${i + 1}-${totalKg.toFixed(3)}`;
+    }).join(', ');
+  };
+
+  // High-Precision CAD Elevation Drawing Component for Production Report First Page
+  const ReportCADElevationView = ({ d, paneWidths }: { d: Design; paneWidths: number[] }) => {
+    const svgW = 440;
+    const svgH = 310;
+
+    const maxElevW = 360;
+    const maxElevH = 195;
+
+    const totalW = Math.max(1, d.width);
+    const totalH = Math.max(1, d.height);
+
+    const scale = Math.min(maxElevW / totalW, maxElevH / totalH);
+    const elevW = totalW * scale;
+    const elevH = totalH * scale;
+
+    const elevX = 60 + (maxElevW - elevW) / 2;
+    const elevY = 16 + (maxElevH - elevH) / 2;
+
+    const paneDimY = elevY + elevH + 16;
+    const totalDimY = paneDimY + 18;
+    const trackStartY = totalDimY + 20;
+
+    const dimX = elevX - 22;
+
+    return (
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        className="w-full h-auto max-h-[300px] select-none"
+        style={{ fontFamily: 'ui-sans-serif, system-ui, sans-serif' }}
+      >
+        <defs>
+          <marker id="cad-arrow-left" markerWidth="6" markerHeight="6" refX="1" refY="3" orient="auto">
+            <path d="M 5,1 L 1,3 L 5,5" fill="none" stroke="#334155" strokeWidth="1" />
+          </marker>
+          <marker id="cad-arrow-right" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+            <path d="M 1,1 L 5,3 L 1,5" fill="none" stroke="#334155" strokeWidth="1" />
+          </marker>
+          <marker id="cad-slide-arrow" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto">
+            <path d="M 1,1 L 5,3 L 1,5" fill="#0284c7" />
+          </marker>
+        </defs>
+
+        {/* 1. Outer Frame Box */}
+        <rect
+          x={elevX}
+          y={elevY}
+          width={elevW}
+          height={elevH}
+          fill="#f8fafc"
+          stroke="#1e293b"
+          strokeWidth="2"
+        />
+
+        {/* 2. Shutters / Glass Panes */}
+        {paneWidths.map((pw, i) => {
+          const paneW = pw * scale;
+          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
+          const cx = paneX + paneW / 2;
+          const cy = elevY + elevH / 2;
+
+          const isLeading = i === 0 || i === paneWidths.length - 1;
+
+          return (
+            <g key={i}>
+              {/* Glass panel */}
+              <rect
+                x={paneX + 1.5}
+                y={elevY + 1.5}
+                width={Math.max(2, paneW - 3)}
+                height={Math.max(2, elevH - 3)}
+                fill="#cffafe"
+                fillOpacity="0.55"
+                stroke="#0284c7"
+                strokeWidth="1.2"
+              />
+
+              {/* Inner sash frame line */}
+              <rect
+                x={paneX + 4.5}
+                y={elevY + 4.5}
+                width={Math.max(2, paneW - 9)}
+                height={Math.max(2, elevH - 9)}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="0.5"
+              />
+
+              {/* Top guide / roller block */}
+              <rect
+                x={cx - 6}
+                y={elevY - 3}
+                width="12"
+                height="3.5"
+                fill="#334155"
+                rx="1"
+              />
+
+              {/* Bottom guide / roller block */}
+              <rect
+                x={cx - 6}
+                y={elevY + elevH - 0.5}
+                width="12"
+                height="3.5"
+                fill="#334155"
+                rx="1"
+              />
+
+              {/* Center Shutter circle with panel index: 1, 2... */}
+              <circle
+                cx={cx}
+                cy={cy - 4}
+                r="9"
+                fill="#ffffff"
+                stroke="#0284c7"
+                strokeWidth="1.2"
+              />
+              <text
+                x={cx}
+                y={cy - 0.8}
+                textAnchor="middle"
+                fontSize="9"
+                fontWeight="bold"
+                fill="#0369a1"
+              >
+                {i + 1}
+              </text>
+
+              {/* Sliding motion arrow below circle */}
+              <line
+                x1={cx - 10}
+                y1={cy + 13}
+                x2={cx + 10}
+                y2={cy + 13}
+                stroke="#0284c7"
+                strokeWidth="1.4"
+                markerEnd="url(#cad-slide-arrow)"
+              />
+
+              {/* Vertical handle on leading panel */}
+              {isLeading && (
+                <rect
+                  x={i === 0 ? paneX + paneW - 7 : paneX + 4}
+                  y={cy - 16}
+                  width="3"
+                  height="32"
+                  rx="1.5"
+                  fill="#1e293b"
+                />
+              )}
+            </g>
+          );
+        })}
+
+        {/* 3. Height Dimension Line (Left) */}
+        <line x1={elevX - 4} y1={elevY} x2={dimX - 4} y2={elevY} stroke="#94a3b8" strokeWidth="0.8" />
+        <line x1={elevX - 4} y1={elevY + elevH} x2={dimX - 4} y2={elevY + elevH} stroke="#94a3b8" strokeWidth="0.8" />
+        <line x1={dimX} y1={elevY} x2={dimX} y2={elevY + elevH} stroke="#334155" strokeWidth="1" />
+        <line x1={dimX - 3} y1={elevY} x2={dimX + 3} y2={elevY} stroke="#334155" strokeWidth="1" />
+        <line x1={dimX - 3} y1={elevY + elevH} x2={dimX + 3} y2={elevY + elevH} stroke="#334155" strokeWidth="1" />
+        <text
+          x={dimX - 7}
+          y={elevY + elevH / 2}
+          textAnchor="middle"
+          transform={`rotate(-90 ${dimX - 7} ${elevY + elevH / 2})`}
+          fontSize="10"
+          fontWeight="bold"
+          fill="#0f172a"
+        >
+          {Math.round(d.height)}
+        </text>
+
+        {/* 4. Individual Panel Width Dimensions (Below Elevation) */}
+        {paneWidths.map((pw, i) => {
+          const paneW = pw * scale;
+          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
+          const cx = paneX + paneW / 2;
+
+          return (
+            <g key={i}>
+              <line x1={paneX} y1={paneDimY - 4} x2={paneX} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
+              <line x1={paneX + paneW} y1={paneDimY - 4} x2={paneX + paneW} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
+              <line x1={paneX} y1={paneDimY} x2={paneX + paneW} y2={paneDimY} stroke="#64748b" strokeWidth="0.8" />
+              <text
+                x={cx}
+                y={paneDimY - 4}
+                textAnchor="middle"
+                fontSize="8.5"
+                fontWeight="bold"
+                fill="#334155"
+              >
+                {Math.round(pw)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* 5. Total Width Dimension (Below Panel Dims) */}
+        <line x1={elevX} y1={paneDimY + 4} x2={elevX} y2={totalDimY + 4} stroke="#94a3b8" strokeWidth="0.8" />
+        <line x1={elevX + elevW} y1={paneDimY + 4} x2={elevX + elevW} y2={totalDimY + 4} stroke="#94a3b8" strokeWidth="0.8" />
+        <line x1={elevX} y1={totalDimY} x2={elevX + elevW} y2={totalDimY} stroke="#0f172a" strokeWidth="1" />
+        <line x1={elevX} y1={totalDimY - 3} x2={elevX} y2={totalDimY + 3} stroke="#0f172a" strokeWidth="1" />
+        <line x1={elevX + elevW} y1={totalDimY - 3} x2={elevX + elevW} y2={totalDimY + 3} stroke="#0f172a" strokeWidth="1" />
+        <text
+          x={elevX + elevW / 2}
+          y={totalDimY + 11}
+          textAnchor="middle"
+          fontSize="10.5"
+          fontWeight="bold"
+          fill="#0f172a"
+        >
+          {Math.round(d.width)}
+        </text>
+
+        {/* 6. Track Plan View / Cross-Section (Bottom) */}
+        {Array.from({ length: Math.max(2, d.tracks || 2) }).map((_, t) => (
+          <line
+            key={t}
+            x1={elevX}
+            y1={trackStartY + t * 5}
+            x2={elevX + elevW}
+            y2={trackStartY + t * 5}
+            stroke="#cbd5e1"
+            strokeWidth="0.8"
+          />
+        ))}
+        {paneWidths.map((pw, i) => {
+          const paneW = pw * scale;
+          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
+          const trackIdx = i % (d.tracks || 2);
+          const sashBarY = trackStartY + trackIdx * 5 - 1.5;
+
+          return (
+            <rect
+              key={i}
+              x={paneX}
+              y={sashBarY}
+              width={paneW}
+              height="3"
+              fill="#0284c7"
+              rx="0.5"
+            />
+          );
+        })}
+      </svg>
+    );
+  };
+
   // Report Sheets Content Render Component
   const renderReportView = (d: Design) => {
     const report = getCompiledReport(d);
@@ -4365,6 +4627,27 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       ];
     };
 
+    const tL = d.thicknessLeft !== undefined ? d.thicknessLeft : d.profileWidth;
+    const tR = d.thicknessRight !== undefined ? d.thicknessRight : d.profileWidth;
+    const innerWidth = d.width - tL - tR;
+    const paneWidths = getPaneWidths({ ...d, width: innerWidth });
+    const areaSqM = (d.width * d.height) / 1e6;
+    const areaSqFt = areaSqM * 10.7639;
+
+    const activeProj = projects.find(p => p.id === d.projectId) || projects.find(p => p.id === selectedProjectId) || projects[0];
+    const projectName = renameName || activeProj?.name || d.name;
+    const projectCode = activeProj?.id ? `GLA-PRJ-${activeProj.id.slice(0, 8).toUpperCase()}` : 'GLA-QT-00000074';
+
+    const shutterWeightsStr = getShutterWeightsString(d, paneWidths);
+    const paneIndicesStr = paneWidths.length === 1 ? '1' : Array.from({ length: paneWidths.length }, (_, i) => i + 1).join(',');
+
+    const firstHwHandle = (report.hardware || []).find(h => h.desc.toLowerCase().includes('handle') || h.desc.toLowerCase().includes('lock'));
+    const handleText = firstHwHandle?.desc || (d.type === 'door'
+      ? `S1-DOOR HANDLE WITHOUT LOCK FOR ${d.series || '4516 PROFILE'}, ${d.colorName || 'BLACK MATTE'}`
+      : `S1-CRESCENT SASH LOCK WITH KEEPER FOR ${d.series || 'SLIDING SERIES'}`);
+
+    const formattedDate = `${new Date().toLocaleDateString('en-US')} ${new Date().toLocaleTimeString('en-US')} +05:30`;
+
     return (
       <div className="w-full max-w-4xl mx-auto bg-white text-slate-900 rounded-3xl p-8 shadow-2xl space-y-8 font-sans transition-all duration-300" id="printable-report">
 
@@ -4519,21 +4802,13 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         `}</style>
 
         {/* 1. Report Header */}
-        <div className="flex justify-between items-start border-b-2 border-indigo-600 pb-5">
+        <div className="flex justify-between items-baseline border-b-2 border-indigo-600 pb-2">
           <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
-              <span className="text-indigo-600">🌀</span> Glassology Fabrication Suite
-            </h1>
-            <p className="text-xs text-slate-500 font-semibold mt-1">
-              Store inventory optimization & site installation cut-sheet report
-            </p>
-          </div>
-          <div className="text-right">
-            <h2 className="text-xl font-bold uppercase tracking-wider text-indigo-600">
-              {selectedReportType === 'quotation'
-                ? 'Client Quotation'
-                : selectedReportType === 'production'
-                  ? 'Material & Measurement Sheet'
+            <h1 className="text-2xl font-black tracking-tight text-slate-900">
+              {selectedReportType === 'production'
+                ? 'Production Report'
+                : selectedReportType === 'quotation'
+                  ? 'Client Quotation'
                   : selectedReportType === 'boq'
                     ? 'Profiles BOQ'
                     : selectedReportType === 'profile_opt'
@@ -4541,174 +4816,98 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       : selectedReportType === 'glass_opt'
                         ? 'Glass Cutting Optimization'
                         : 'Hardware & Tools Checklist'}
-            </h2>
-            <p className="text-xs text-slate-500 font-mono mt-1">Date: {new Date().toLocaleDateString('en-IN')}</p>
+            </h1>
           </div>
-        </div>
-
-        {/* 2. Project info summary */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Name</span>
-            <span className="text-xs font-bold text-slate-800">{renameName || 'None'}</span>
-          </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Code</span>
-            <span className="text-xs font-bold text-slate-800">GLA-QT-00000074</span>
-          </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Quote Alias</span>
-            <span className="text-xs font-bold text-slate-800">A</span>
-          </div>
-          <div>
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Design Location</span>
-            <span className="text-xs font-bold text-slate-800">{renameLocation || 'Balcony'}</span>
-          </div>
-        </div>
-
-        {/* 3. Split details (Technicals & Drawing Schematic Preview) */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pt-2">
-
-          {/* Technical Specs List */}
-          <div className="md:col-span-7 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
-              <span>🔧</span> Fabrication Technical Specifications
-            </h3>
-
-            <div className="grid grid-cols-2 gap-4 text-xs">
-              {Object.entries(report.technicals || {}).map(([key, value]) => (
-                <div key={key} className="space-y-0.5">
-                  <span className="text-[9px] uppercase font-bold text-slate-400 block">{key}</span>
-                  {isEditingReport ? (
-                    <input
-                      type="text"
-                      value={value}
-                      onChange={(e) => {
-                        const updatedTech = { ...(report.technicals || {}), [key]: e.target.value };
-                        updateProperty('customReport', { ...report, technicals: updatedTech });
-                      }}
-                      className="w-full bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 text-xs text-slate-900 focus:outline-none"
-                    />
-                  ) : (
-                    <span className="font-semibold text-slate-800">{value}</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Mini CAD sketch drawing inside report document */}
-          <div className="md:col-span-5 border border-slate-200 rounded-2xl p-4 bg-slate-950 flex flex-col items-center justify-center relative">
-            <span className="text-[8px] font-mono text-indigo-400 font-bold absolute top-2 left-3 uppercase">
-              CAD Design Schematic (Inside View)
+          <div className="text-right">
+            <span className="text-xs font-mono font-bold text-slate-700">
+              Date : {formattedDate}
             </span>
-            <div className="w-full h-32 flex items-center justify-center mt-2">
-              {renderSVGDiagram(d, true)}
-            </div>
-            {/* mini overlap tracks block */}
-            <div className="w-full mt-3 h-4 border-t border-slate-900 pt-1.5 opacity-60">
-              <svg width="100%" height="100%" viewBox="0 0 340 10">
-                {Array.from({ length: d.tracks }).map((_, idx) => (
-                  <line key={idx} x1={10} y1={2 + idx * 3} x2={330} y2={2 + idx * 3} stroke="#ffffff" strokeWidth={0.5} />
-                ))}
-              </svg>
-            </div>
           </div>
         </div>
 
-        {/* 3.5 System Technical Reference & Elevation Images */}
-        {(() => {
-          const activeReportSys = fabricatorSystems.find(s => s.id === (d as any).fabricatorSystemId || s.name === d.series || s.seriesBrand === d.series) || selectedFabricatorSystem;
-          const sysImages = activeReportSys?.imageUrls && activeReportSys.imageUrls.length > 0 
-            ? activeReportSys.imageUrls 
-            : activeReportSys?.defaultImageUrl 
-              ? [activeReportSys.defaultImageUrl] 
-              : [];
+        {/* 2. Project Bar */}
+        <div className="border border-slate-300 bg-slate-50/70 px-4 py-2 flex flex-wrap items-center justify-between font-bold text-xs text-slate-800 rounded-xs">
+          <span>
+            Project : <span className="font-extrabold text-slate-900">{projectName}</span>
+          </span>
+          <span>
+            Project Code : <span className="font-mono text-slate-700">{projectCode}</span>
+          </span>
+        </div>
 
-          if (sysImages.length === 0) return null;
-
-          return (
-            <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
-                  <span className="text-indigo-600">📐</span> System Architectural Reference &amp; Elevation Blueprints
-                </h3>
-                <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
-                  System: {activeReportSys?.name || d.series}
-                </span>
-              </div>
-              
-              <div className={`grid gap-3 ${sysImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : sysImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
-                {sysImages.map((imgUrl, imgIdx) => (
-                  <div key={imgIdx} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
-                    <div className="h-36 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
-                      <img
-                        src={imgUrl}
-                        alt={`System blueprint reference ${imgIdx + 1}`}
-                        className="max-h-full max-w-full object-contain rounded"
-                      />
-                    </div>
-                    <div className="p-1.5 bg-slate-50 border-t border-slate-100 text-center flex items-center justify-between px-2.5">
-                      <span className="text-[9px] font-semibold text-slate-600 truncate">
-                        {imgIdx === 0 ? '⭐ Primary Elevation Profile' : `Technical Reference #${imgIdx + 1}`}
-                      </span>
-                      <span className="text-[8px] font-mono text-slate-400 uppercase font-bold">
-                        {imgIdx === 0 ? 'Default Hero' : 'Detail View'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* 3.6 Attached Project Reference & Site Images (Custom User Uploaded) */}
-        {d.reportImages && d.reportImages.length > 0 && (
-          <div className="space-y-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
-                <span className="text-indigo-600">📸</span> Attached Project Reference &amp; Site Photos
-              </h3>
-              <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
-                {d.reportImages.length} {d.reportImages.length === 1 ? 'Attachment' : 'Attachments'}
+        {/* 3. Technicals & CAD Elevation Drawing (Side-by-Side) */}
+        <div className="border border-slate-300 grid grid-cols-1 md:grid-cols-12 bg-white rounded-xs overflow-hidden">
+          {/* Left: Technicals (7 cols) */}
+          <div className="md:col-span-7 border-r border-slate-300 flex">
+            <div className="w-7 bg-slate-100 border-r border-slate-300 flex items-center justify-center p-0.5 select-none shrink-0">
+              <span className="text-[10px] font-bold text-slate-700 uppercase tracking-widest -rotate-90 whitespace-nowrap">
+                Technicals
               </span>
             </div>
+            <table className="w-full text-left text-[11px] border-collapse">
+              <tbody>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 w-2/5 border-r border-slate-200">1. Design Ref</td>
+                  <td className="p-1.5 font-semibold text-slate-900">{d.name}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Dimension</td>
+                  <td className="p-1.5 font-mono text-slate-900">W = {d.width.toFixed(2)}; H = {d.height.toFixed(2)}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Quantity</td>
+                  <td className="p-1.5 font-mono text-slate-900">{d.qty || 1}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Typology type</td>
+                  <td className="p-1.5 uppercase font-medium text-slate-800">{d.preset?.includes('telescopic') ? 'TELESCOPIC SLIDER' : d.type === 'door' ? 'SLIDING DOOR' : 'SLIDING WINDOW'}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Brand</td>
+                  <td className="p-1.5 uppercase text-slate-800">{(d as any).seriesBrand || selectedFabricatorSystem?.name || 'ALUMINIUM PARTITION'}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Series</td>
+                  <td className="p-1.5 uppercase text-slate-800">{d.series}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Profile Finish</td>
+                  <td className="p-1.5 uppercase text-slate-800">{d.colorName || d.color || 'BLACK MATTE'}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Handle</td>
+                  <td className="p-1.5 text-[10px] text-slate-800 leading-tight">{handleText}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Shutter Weight (KG)</td>
+                  <td className="p-1.5 font-mono text-[10px] text-slate-800">{shutterWeightsStr}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Glass</td>
+                  <td className="p-1.5 text-[10px] text-slate-800">{`(${paneIndicesStr}) ${d.glass}`}</td>
+                </tr>
+                <tr className="border-b border-slate-200">
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Mesh</td>
+                  <td className="p-1.5 text-slate-800">{(d as any).hasMesh ? 'Yes' : 'No'}</td>
+                </tr>
+                <tr>
+                  <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Area</td>
+                  <td className="p-1.5 font-mono text-slate-900">{areaSqM.toFixed(3)} Sqmt / {areaSqFt.toFixed(3)} Sqft</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-            <div className={`grid gap-3 ${d.reportImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : d.reportImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
-              {d.reportImages.map((img, imgIdx) => (
-                <div key={img.id || imgIdx} className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs flex flex-col">
-                  <div className="h-40 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
-                    <img
-                      src={img.url}
-                      alt={img.caption || `Attached project image ${imgIdx + 1}`}
-                      className="max-h-full max-w-full object-contain rounded"
-                    />
-                  </div>
-                  <div className="p-2 bg-slate-50 border-t border-slate-100 flex flex-col gap-1 px-3">
-                    {isEditingReport ? (
-                      <input
-                        type="text"
-                        value={img.caption || ''}
-                        placeholder="Image caption..."
-                        onChange={(e) => handleUpdateReportImageCaption(img.id, e.target.value)}
-                        className="w-full bg-white border border-slate-300 rounded px-1.5 py-0.5 text-[10px] text-slate-800 focus:outline-none"
-                      />
-                    ) : (
-                      <span className="text-[10px] font-bold text-slate-800 truncate">
-                        {img.caption || `Image #${imgIdx + 1}`}
-                      </span>
-                    )}
-                    <div className="flex items-center justify-between text-[8px] font-mono text-slate-400">
-                      <span className="truncate max-w-[140px]">{img.name || `Attachment ${imgIdx + 1}`}</span>
-                      {img.uploadedAt && <span>{img.uploadedAt}</span>}
-                    </div>
-                  </div>
-                </div>
-              ))}
+          {/* Right: Elevation Drawing (5 cols) */}
+          <div className="md:col-span-5 flex flex-col bg-white">
+            <div className="py-1 px-3 text-center text-xs font-semibold text-slate-600 border-b border-slate-300 bg-slate-50">
+              View From Inside
+            </div>
+            <div className="flex-1 p-2 flex items-center justify-center min-h-[260px]">
+              <ReportCADElevationView d={d} paneWidths={paneWidths} />
             </div>
           </div>
-        )}
+        </div>
 
         {/* 4. Production/Quotation Tables based on selected type */}
         {selectedReportType === 'quotation' ? (
@@ -4845,183 +5044,167 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </div>
           </div>
         ) : selectedReportType === 'production' ? (
-          /* PRODUCTION CUT SHEET REPORT TABLES */
-          <div className="space-y-6">
-            {/* Profiles cutting lengths */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider">Profile Fabrication Length cuts</h4>
-              <div className="overflow-x-auto border border-slate-100 rounded-xl">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
-                      <th className="p-2.5 text-center">Section Picture</th>
-                      <th className="p-2.5">Description</th>
-                      <th className="p-2.5">Code</th>
-                      <th className="p-2.5 text-right">Dimension (mm)</th>
-                      <th className="p-2.5 text-center">Cut Angle</th>
-                      <th className="p-2.5 text-right">Qty (Pcs)</th>
-                      <th className="p-2.5 text-center">Pos</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(report.profiles || []).map((p, idx) => (
-                      <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
-                        <td className="p-2 text-center">
-                          <ProfileSectionDiagram code={p.code} name={p.desc} size={36} />
-                        </td>
-                        <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
-                        <td className="p-2.5 font-mono text-slate-500">{p.code}</td>
-                        <td className="p-2.5 text-right font-mono font-bold">
-                          {isEditingReport ? (
-                            <input
-                              type="number"
-                              value={p.dim}
-                              onChange={(e) => {
-                                const updatedProfiles = (report.profiles || []).map((item, i) =>
-                                  i === idx ? { ...item, dim: parseInt(e.target.value) || 0 } : item
-                                );
-                                updateProperty('customReport', { ...report, profiles: updatedProfiles });
-                              }}
-                              className="w-16 bg-slate-50 border border-slate-300 rounded text-right px-1"
-                            />
-                          ) : (
-                            p.dim
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center text-slate-600 font-mono">{p.angle}</td>
-                        <td className="p-2.5 text-right font-bold">
-                          {isEditingReport ? (
-                            <input
-                              type="number"
-                              value={p.qty}
-                              onChange={(e) => {
-                                const updatedProfiles = (report.profiles || []).map((item, i) =>
-                                  i === idx ? { ...item, qty: parseInt(e.target.value) || 0 } : item
-                                );
-                                updateProperty('customReport', { ...report, profiles: updatedProfiles });
-                              }}
-                              className="w-12 bg-slate-50 border border-slate-300 rounded text-right px-1"
-                            />
-                          ) : (
-                            p.qty
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center"><span className="bg-slate-100 px-1.5 py-0.5 rounded text-[10px] text-slate-500 font-bold">{p.pos}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+          /* PRODUCTION FABRICATION CUT SHEET TABLE (EXACT DEMO LAYOUT) */
+          <div className="border border-slate-300 overflow-hidden bg-white rounded-xs">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-sky-100 border-b border-slate-300 text-slate-700 font-bold text-[11px]">
+                  <th className="p-2 border-r border-slate-300 w-[5%]"></th>
+                  <th className="p-2 border-r border-slate-300 w-[34%]">Description</th>
+                  <th className="p-2 border-r border-slate-300 w-[18%]">Item Code</th>
+                  <th className="p-2 text-right border-r border-slate-300 w-[15%]">Dimension (mm)</th>
+                  <th className="p-2 text-center border-r border-slate-300 w-[12%]">Cut Angle</th>
+                  <th className="p-2 text-center border-r border-slate-300 w-[8%]">Qty</th>
+                  <th className="p-2 text-center w-[8%]">Position</th>
+                </tr>
+                <tr className="bg-sky-200 border-b border-slate-300">
+                  <th colSpan={7} className="p-1.5 font-bold text-slate-900 text-xs uppercase tracking-wider">
+                    Fabrication
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {/* 1. Profiles */}
+                {(report.profiles || []).map((p, idx) => (
+                  <tr key={`prof-${idx}`} className="border-b border-slate-200 hover:bg-slate-50/50">
+                    {idx === 0 && (
+                      <td
+                        rowSpan={(report.profiles || []).length}
+                        className="bg-slate-50 border-r border-slate-300 text-center font-bold text-slate-700 text-[10px] uppercase p-1 select-none align-middle"
+                      >
+                        <div className="-rotate-90 whitespace-nowrap tracking-wider">Profile</div>
+                      </td>
+                    )}
+                    <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{p.desc}</td>
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{p.code}</td>
+                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px]">
+                      {isEditingReport ? (
+                        <input
+                          type="number"
+                          value={p.dim}
+                          onChange={(e) => {
+                            const updatedProfiles = (report.profiles || []).map((item, i) =>
+                              i === idx ? { ...item, dim: parseInt(e.target.value) || 0 } : item
+                            );
+                            updateProperty('customReport', { ...report, profiles: updatedProfiles });
+                          }}
+                          className="w-16 bg-slate-50 border border-slate-300 rounded text-right px-1"
+                        />
+                      ) : (
+                        p.dim
+                      )}
+                    </td>
+                    <td className="p-2 border-r border-slate-200 text-center font-mono text-slate-600 text-[10px]">{p.angle || '90° 90°'}</td>
+                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">
+                      {isEditingReport ? (
+                        <input
+                          type="number"
+                          value={p.qty}
+                          onChange={(e) => {
+                            const updatedProfiles = (report.profiles || []).map((item, i) =>
+                              i === idx ? { ...item, qty: parseInt(e.target.value) || 0 } : item
+                            );
+                            updateProperty('customReport', { ...report, profiles: updatedProfiles });
+                          }}
+                          className="w-12 bg-slate-50 border border-slate-300 rounded text-right px-1"
+                        />
+                      ) : (
+                        `${p.qty} Pcs`
+                      )}
+                    </td>
+                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold">{p.pos}</td>
+                  </tr>
+                ))}
 
-            {/* Hardware list */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider">Fabrication Hardware & Accessories</h4>
-              <div className="overflow-x-auto border border-slate-100 rounded-xl">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
-                      <th className="p-2.5">Hardware Item Description</th>
-                      <th className="p-2.5">Item Code</th>
-                      <th className="p-2.5 text-right">Dimension/Length</th>
-                      <th className="p-2.5 text-right">Quantity</th>
-                      <th className="p-2.5 text-center">Pos</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(report.hardware || []).map((h, idx) => (
-                      <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
-                        <td className="p-2.5 font-semibold text-slate-800">{h.desc}</td>
-                        <td className="p-2.5 font-mono text-slate-500">{h.code}</td>
-                        <td className="p-2.5 text-right font-mono text-slate-600">
-                          {isEditingReport ? (
-                            <input
-                              type="text"
-                              value={h.dim}
-                              onChange={(e) => {
-                                const updatedHardware = (report.hardware || []).map((item, i) =>
-                                  i === idx ? { ...item, dim: e.target.value } : item
-                                );
-                                updateProperty('customReport', { ...report, hardware: updatedHardware });
-                              }}
-                              className="w-20 bg-slate-50 border border-slate-300 rounded text-right px-1"
-                            />
-                          ) : (
-                            h.dim
-                          )}
-                        </td>
-                        <td className="p-2.5 text-right font-bold">
-                          {isEditingReport ? (
-                            <input
-                              type="number"
-                              value={h.qty}
-                              onChange={(e) => {
-                                const updatedHardware = (report.hardware || []).map((item, i) =>
-                                  i === idx ? { ...item, qty: parseInt(e.target.value) || 0 } : item
-                                );
-                                updateProperty('customReport', { ...report, hardware: updatedHardware });
-                              }}
-                              className="w-12 bg-slate-50 border border-slate-300 rounded text-right px-1"
-                            />
-                          ) : (
-                            `${h.qty} ${h.unit}`
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center">
-                          {h.pos !== '-' ? (
-                            <span className="bg-slate-100 px-1.5 py-0.5 rounded text-[10px] text-slate-500 font-bold">{h.pos}</span>
-                          ) : '-'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                {/* 2. Fabrication Hardware */}
+                {(report.hardware || []).map((h, idx) => (
+                  <tr key={`hw-${idx}`} className="border-b border-slate-200 hover:bg-slate-50/50">
+                    {idx === 0 && (
+                      <td
+                        rowSpan={(report.hardware || []).length}
+                        className="bg-slate-50 border-r border-slate-300 text-center font-bold text-slate-700 text-[10px] uppercase p-1 select-none align-middle"
+                      >
+                        <div className="-rotate-90 whitespace-nowrap tracking-wider">Fabrication Hardware</div>
+                      </td>
+                    )}
+                    <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{h.desc}</td>
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{h.code}</td>
+                    <td className="p-2 border-r border-slate-200 text-right font-mono text-slate-600 text-[11px]">
+                      {isEditingReport ? (
+                        <input
+                          type="text"
+                          value={h.dim}
+                          onChange={(e) => {
+                            const updatedHardware = (report.hardware || []).map((item, i) =>
+                              i === idx ? { ...item, dim: e.target.value } : item
+                            );
+                            updateProperty('customReport', { ...report, hardware: updatedHardware });
+                          }}
+                          className="w-20 bg-slate-50 border border-slate-300 rounded text-right px-1"
+                        />
+                      ) : (
+                        h.dim || '-'
+                      )}
+                    </td>
+                    <td className="p-2 border-r border-slate-200 text-center text-slate-400 text-[10px]">-</td>
+                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">
+                      {isEditingReport ? (
+                        <input
+                          type="number"
+                          value={h.qty}
+                          onChange={(e) => {
+                            const updatedHardware = (report.hardware || []).map((item, i) =>
+                              i === idx ? { ...item, qty: parseInt(e.target.value) || 0 } : item
+                            );
+                            updateProperty('customReport', { ...report, hardware: updatedHardware });
+                          }}
+                          className="w-12 bg-slate-50 border border-slate-300 rounded text-right px-1"
+                        />
+                      ) : (
+                        `${h.qty} ${h.unit || 'Pcs'}`
+                      )}
+                    </td>
+                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold">{h.pos !== '-' ? h.pos : ''}</td>
+                  </tr>
+                ))}
 
-            {/* Glazing / Glass panels cutting BOQ */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-bold text-indigo-600 uppercase tracking-wider">Glazing Glass Pane Cutting Sheet</h4>
-              <div className="overflow-x-auto border border-slate-100 rounded-xl">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
-                      <th className="p-2.5">Glass Tint/Type Specs</th>
-                      <th className="p-2.5 text-right">Glass Size W × H (mm)</th>
-                      <th className="p-2.5 text-right">Quantity</th>
-                      <th className="p-2.5 text-center">Pane Position</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(report.glazing || []).map((g, idx) => (
-                      <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
-                        <td className="p-2.5 font-semibold text-slate-800">{g.desc}</td>
-                        <td className="p-2.5 text-right font-mono font-bold text-indigo-600">
-                          {isEditingReport ? (
-                            <input
-                              type="text"
-                              value={g.dim}
-                              onChange={(e) => {
-                                const updatedGlazing = (report.glazing || []).map((item, i) =>
-                                  i === idx ? { ...item, dim: e.target.value } : item
-                                );
-                                updateProperty('customReport', { ...report, glazing: updatedGlazing });
-                              }}
-                              className="w-28 bg-slate-50 border border-slate-300 rounded text-right px-1"
-                            />
-                          ) : (
-                            g.dim
-                          )}
-                        </td>
-                        <td className="p-2.5 text-right font-bold">{g.qty} Pcs</td>
-                        <td className="p-2.5 text-center"><span className="bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded text-[10px] font-bold">{g.pos}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
+                {/* 3. Glazing */}
+                {(report.glazing || []).map((g, idx) => (
+                  <tr key={`gl-${idx}`} className="border-b border-slate-200 hover:bg-slate-50/50">
+                    {idx === 0 && (
+                      <td
+                        rowSpan={(report.glazing || []).length}
+                        className="bg-slate-50 border-r border-slate-300 text-center font-bold text-slate-700 text-[10px] uppercase p-1 select-none align-middle"
+                      >
+                        <div className="-rotate-90 whitespace-nowrap tracking-wider">Glazing</div>
+                      </td>
+                    )}
+                    <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{g.desc}</td>
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{d.glass}</td>
+                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px]">
+                      {isEditingReport ? (
+                        <input
+                          type="text"
+                          value={g.dim}
+                          onChange={(e) => {
+                            const updatedGlazing = (report.glazing || []).map((item, i) =>
+                              i === idx ? { ...item, dim: e.target.value } : item
+                            );
+                            updateProperty('customReport', { ...report, glazing: updatedGlazing });
+                          }}
+                          className="w-28 bg-slate-50 border border-slate-300 rounded text-right px-1"
+                        />
+                      ) : (
+                        g.dim
+                      )}
+                    </td>
+                    <td className="p-2 border-r border-slate-200 text-center text-slate-400 text-[10px]">-</td>
+                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">{g.qty} Pcs</td>
+                    <td className="p-2 text-center font-mono text-indigo-600 text-[10px] font-bold">{g.pos || idx + 1}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : selectedReportType === 'boq' ? (
           /* PROFILES BILL OF QUANTITIES (BOQ) STANDARD BARS REPORT */
@@ -5552,6 +5735,85 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             </div>
           </div>
         )}
+
+        {/* Secondary Technical References & User Uploaded Photos (Kept after fabrication tables) */}
+        {(() => {
+          const activeReportSys = fabricatorSystems.find(s => s.id === (d as any).fabricatorSystemId || s.name === d.series || s.seriesBrand === d.series) || selectedFabricatorSystem;
+          const sysImages = activeReportSys?.imageUrls && activeReportSys.imageUrls.length > 0 
+            ? activeReportSys.imageUrls 
+            : activeReportSys?.defaultImageUrl 
+              ? [activeReportSys.defaultImageUrl] 
+              : [];
+
+          const hasUserImages = d.reportImages && d.reportImages.length > 0;
+          if (sysImages.length === 0 && !hasUserImages) return null;
+
+          return (
+            <div className="page-break-before space-y-6 pt-4 border-t border-slate-200">
+              {sysImages.length > 0 && (
+                <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                      <span className="text-indigo-600">📐</span> System Architectural Reference &amp; Elevation Blueprints
+                    </h3>
+                    <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
+                      System: {activeReportSys?.name || d.series}
+                    </span>
+                  </div>
+                  <div className={`grid gap-3 ${sysImages.length === 1 ? 'grid-cols-1 md:grid-cols-2' : sysImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
+                    {sysImages.map((imgUrl, imgIdx) => (
+                      <div key={imgIdx} className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs flex flex-col">
+                        <div className="h-36 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
+                          <img
+                            src={imgUrl}
+                            alt={`System blueprint reference ${imgIdx + 1}`}
+                            className="max-h-full max-w-full object-contain rounded"
+                          />
+                        </div>
+                        <div className="p-1.5 bg-slate-50 border-t border-slate-100 text-center flex items-center justify-between px-2.5">
+                          <span className="text-[9px] font-semibold text-slate-600 truncate">
+                            {imgIdx === 0 ? '⭐ Primary Elevation Profile' : `Technical Reference #${imgIdx + 1}`}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {hasUserImages && (
+                <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                      <span className="text-indigo-600">📸</span> Attached Project Reference &amp; Site Photos
+                    </h3>
+                    <span className="text-[10px] font-mono text-slate-500 font-semibold bg-white px-2.5 py-0.5 rounded-full border border-slate-200 shadow-xs">
+                      {d.reportImages!.length} {d.reportImages!.length === 1 ? 'Attachment' : 'Attachments'}
+                    </span>
+                  </div>
+                  <div className={`grid gap-3 ${d.reportImages!.length === 1 ? 'grid-cols-1 md:grid-cols-2' : d.reportImages!.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'}`}>
+                    {d.reportImages!.map((img, imgIdx) => (
+                      <div key={img.id || imgIdx} className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs flex flex-col">
+                        <div className="h-40 w-full bg-slate-100/70 flex items-center justify-center p-2 overflow-hidden">
+                          <img
+                            src={img.url}
+                            alt={img.caption || `Attached project image ${imgIdx + 1}`}
+                            className="max-h-full max-w-full object-contain rounded"
+                          />
+                        </div>
+                        <div className="p-2 bg-slate-50 border-t border-slate-100 flex flex-col gap-1 px-3">
+                          <span className="text-[10px] font-bold text-slate-800 truncate">
+                            {img.caption || `Image #${imgIdx + 1}`}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* 5. Footer and signatures */}
         <div className="flex justify-between items-center pt-8 border-t border-slate-200 text-xs text-slate-400 font-mono">
