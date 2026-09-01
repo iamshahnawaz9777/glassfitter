@@ -3683,7 +3683,23 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
   // Helper to handle reports print function
   const triggerPrint = () => {
+    const originalTitle = document.title;
+    try {
+      const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
+      const projName = activeProj?.name ? activeProj.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'Project';
+      const rType = selectedProjectReportType === 'production'
+        ? 'Cut_Sheet'
+        : selectedProjectReportType === 'boq'
+          ? 'Profiles_BOQ'
+          : selectedProjectReportType === 'profile_opt'
+            ? 'Cutting_Optimization'
+            : 'Hardware_Checklist';
+      document.title = `${projName}_${rType}`;
+    } catch (_) {}
     window.print();
+    setTimeout(() => {
+      document.title = originalTitle;
+    }, 1500);
   };
 
   // Helper to take screenshot of project master report
@@ -4370,7 +4386,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
             @page {
               size: A4 portrait;
-              margin: 1cm;
+              margin: 8mm 8mm 8mm 8mm;
             }
 
             /* Reset only specific high-level layout wrappers to block flow to allow natural multi-page printing */
@@ -4379,8 +4395,16 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             #root,
             #root > div,
             main,
+            [class*="max-h-screen"],
+            [class*="overflow-y-auto"],
+            [class*="overflow-x-auto"],
+            [class*="overflow-hidden"],
+            .overflow-x-auto,
+            .overflow-y-auto,
+            .overflow-hidden,
             div.grid.grid-cols-1.lg\\:grid-cols-12,
             div.lg\\:col-span-8,
+            div.lg\\:col-span-12,
             .print-reset-container,
             .print-reset-scroll {
               display: block !important;
@@ -5670,9 +5694,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         {/* Style block for print */}
         <style>{`
           @media print {
+            @page {
+              size: A4 portrait;
+              margin: 8mm 8mm 8mm 8mm;
+            }
             body {
-              background: white !important;
-              color: black !important;
+              background: #ffffff !important;
+              color: #0f172a !important;
+              overflow: visible !important;
             }
             .no-print {
               display: none !important;
@@ -5683,7 +5712,25 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               padding: 0 !important;
               width: 100% !important;
               max-width: 100% !important;
-              margin: 0 !important;
+              margin: 0 auto !important;
+              overflow: visible !important;
+              display: block !important;
+            }
+            #printable-project-report table {
+              width: 100% !important;
+              max-width: 100% !important;
+              border-collapse: collapse !important;
+              font-size: 7.5pt !important;
+            }
+            #printable-project-report table.schedule-table {
+              table-layout: fixed !important;
+              width: 100% !important;
+            }
+            #printable-project-report th,
+            #printable-project-report td {
+              padding: 3.5px 3px !important;
+              font-size: 7.5pt !important;
+              border: 1px solid #cbd5e1 !important;
             }
             #printable-project-report .bg-slate-50 {
               background-color: #f8fafc !important;
@@ -5692,12 +5739,21 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               background-color: #f1f5f9 !important;
             }
             #printable-project-report img {
-              max-height: 200px !important;
+              max-height: 160px !important;
               object-fit: contain !important;
               page-break-inside: avoid !important;
             }
-            .page-break-inside-avoid {
+            .page-break-inside-avoid,
+            #printable-project-report > div {
               page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+            tr {
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+            thead {
+              display: table-header-group !important;
             }
           }
         `}</style>
@@ -5756,19 +5812,19 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               Total Cost: ₹{totalProjectCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </span>
           </div>
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left text-xs border-collapse">
+          <div className="overflow-x-auto border border-slate-200 rounded-xl print:border-none print:overflow-visible">
+            <table className="w-full text-left text-xs border-collapse schedule-table">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
-                  <th className="p-2.5 text-center">Item</th>
-                  <th className="p-2.5">Design / Reference Name</th>
-                  <th className="p-2.5">Location</th>
-                  <th className="p-2.5">Type &amp; Series</th>
-                  <th className="p-2.5">Glass Specification</th>
-                  <th className="p-2.5 text-right">Size (W × H mm)</th>
-                  <th className="p-2.5 text-center">Qty</th>
-                  <th className="p-2.5 text-right">Unit Rate (₹)</th>
-                  <th className="p-2.5 text-right font-bold">Total (₹)</th>
+                  <th className="p-2.5 text-center w-[5%]">Item</th>
+                  <th className="p-2.5 w-[16%]">Design / Reference Name</th>
+                  <th className="p-2.5 w-[11%]">Location</th>
+                  <th className="p-2.5 w-[17%]">Type &amp; Series</th>
+                  <th className="p-2.5 w-[15%]">Glass Specification</th>
+                  <th className="p-2.5 text-right w-[12%]">Size (W × H mm)</th>
+                  <th className="p-2.5 text-center w-[6%]">Qty</th>
+                  <th className="p-2.5 text-right w-[9%]">Unit Rate (₹)</th>
+                  <th className="p-2.5 text-right font-bold w-[9%]">Total (₹)</th>
                 </tr>
               </thead>
               <tbody>
@@ -5784,17 +5840,17 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <td className="p-2.5 text-center font-mono font-bold text-indigo-600 bg-indigo-50/30">
                         {d.type === 'door' ? `D${idx + 1}` : `W${idx + 1}`}
                       </td>
-                      <td className="p-2.5 font-bold text-slate-800">{d.name}</td>
-                      <td className="p-2.5 text-slate-500">{d.location || 'Balcony / Hall'}</td>
-                      <td className="p-2.5 text-[10px]">
+                      <td className="p-2.5 font-bold text-slate-800 break-words">{d.name}</td>
+                      <td className="p-2.5 text-slate-500 break-words">{d.location || 'Balcony / Hall'}</td>
+                      <td className="p-2.5 text-[10px] break-words">
                         <span className="font-semibold text-slate-700 block uppercase">{d.type}</span>
-                        <span className="text-slate-400 font-mono truncate max-w-[140px] block">{d.series}</span>
+                        <span className="text-slate-400 font-mono block print:text-[8px]">{d.series}</span>
                       </td>
-                      <td className="p-2.5 text-[10px] text-cyan-800 font-medium">{d.glass}</td>
-                      <td className="p-2.5 text-right font-mono font-semibold text-slate-700">{d.width} × {d.height}</td>
+                      <td className="p-2.5 text-[10px] text-cyan-800 font-medium break-words">{d.glass}</td>
+                      <td className="p-2.5 text-right font-mono font-semibold text-slate-700 whitespace-nowrap">{d.width} × {d.height}</td>
                       <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{d.qty}</td>
-                      <td className="p-2.5 text-right font-mono text-slate-600">₹{d.price.toLocaleString('en-IN')}</td>
-                      <td className="p-2.5 text-right font-mono font-bold text-indigo-600">₹{(d.price * d.qty).toLocaleString('en-IN')}</td>
+                      <td className="p-2.5 text-right font-mono text-slate-600 whitespace-nowrap">₹{d.price.toLocaleString('en-IN')}</td>
+                      <td className="p-2.5 text-right font-mono font-bold text-indigo-600 whitespace-nowrap">₹{(d.price * d.qty).toLocaleString('en-IN')}</td>
                     </tr>
                   ))
                 )}
@@ -6663,7 +6719,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </div>
 
               {/* Grid Layout: Left Drawer (4 cols) & Right Printable Card (8 cols) */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start print:block print:w-full print:m-0 print:p-0">
                 {/* Left Drawer Controls */}
                 <div className="lg:col-span-4 bg-slate-950 border border-slate-900 rounded-3xl p-6 space-y-6 no-print shadow-xl">
                   {/* Switch Active Project Dropdown in Report */}
@@ -6900,7 +6956,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </div>
 
                 {/* Right Printable Area */}
-                <div className="lg:col-span-8 overflow-x-auto">
+                <div className="lg:col-span-8 overflow-x-auto print:block print:w-full print:max-w-none print:overflow-visible print:p-0 print:m-0">
                   {(() => {
                     const activeProj = projects.find(p => p.id === selectedProjectId) || projects[0];
                     const projDesigns = designs.filter(d => (d.projectId || defaultProjId) === (activeProj?.id || defaultProjId));
