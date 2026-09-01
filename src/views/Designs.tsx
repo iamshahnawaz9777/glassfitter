@@ -9,7 +9,7 @@ import { CalculationTraceModal } from '../components/CalculationTraceModal';
 import type { CalculationTrace } from '../types/hybridEngineTypes';
 import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
 import { GlassCutTool } from './GlassCutTool';
-import { AiFitterReviewer } from '../components/AiFitterReviewer';
+import { DesignProfileOptimizer } from '../components/DesignProfileOptimizer';
 import {
   Plus,
   Search,
@@ -52,6 +52,7 @@ import {
   Trash,
   DoorOpen,
   Bot,
+  BrainCircuit,
   CheckCircle2,
   AlertTriangle,
   ShieldCheck,
@@ -98,6 +99,8 @@ interface Project {
 export interface Design {
   id: string;
   projectId?: string;
+  fabricatorSystemId?: string;
+  seriesBrand?: string;
   name: string;
   location: string;
   qty: number;
@@ -7487,14 +7490,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 >
                   <Settings className="w-5 h-5" />
                 </button>
-                {/* TAB: AI FITTER REVIEWER & AUDIT */}
+                {/* TAB: AI PROFILE OPTIMISER */}
                 <button
                   onClick={() => setActiveEditorTab('ai_render')}
-                  title="AI Fitter Reviewer"
+                  title="AI Profile Optimizer"
                   className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'ai_render' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
                     }`}
                 >
-                  <Bot className="w-5 h-5 text-indigo-400" />
+                  <BrainCircuit className="w-5 h-5 text-indigo-400" />
                 </button>
                 <button
                   onClick={() => setActiveEditorTab('glass_opt')}
@@ -8847,32 +8850,46 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     </div>
                   )}
 
-                  {/* TAB: AI FITTER REVIEWER & AUDIT SUMMARY SIDEBAR */}
+                  {/* TAB: AI PROFILE OPTIMISER SIDEBAR */}
                   {activeEditorTab === 'ai_render' && (
                     <div className="p-4 bg-[#030712] border border-slate-900 rounded-3xl space-y-4 font-sans">
                       <div className="flex items-center gap-3">
                         <div className="p-2.5 bg-indigo-600/10 border border-indigo-500/30 rounded-2xl text-indigo-400">
-                          <Bot className="w-6 h-6 animate-pulse" />
+                          <BrainCircuit className="w-6 h-6 animate-pulse" />
                         </div>
                         <div>
-                          <h3 className="text-sm font-bold text-white font-display">AI Fitter Reviewer</h3>
-                          <p className="text-[10px] text-slate-500 font-mono">Automated System Audit &amp; AI Engine</p>
+                          <h3 className="text-sm font-bold text-white font-display">AI Profile Optimizer</h3>
+                          <p className="text-[10px] text-slate-500 font-mono">3-Set 1D Cutting &amp; Nesting Engine</p>
                         </div>
                       </div>
 
                       <div className="p-3 bg-slate-950 rounded-2xl border border-slate-900 space-y-2 text-xs">
-                        <span className="text-[10px] font-bold text-indigo-400 uppercase font-mono block">Active Design Spec</span>
+                        <span className="text-[10px] font-bold text-indigo-400 uppercase font-mono block">Active System &amp; Design</span>
                         <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-300">
                           <div>Dimensions: <strong className="text-white">{editingDesign.width}×{editingDesign.height}mm</strong></div>
                           <div>Tracks: <strong className="text-white">{editingDesign.tracks} Track</strong></div>
-                          <div>Glass: <strong className="text-white">{editingDesign.glass || '5mm Float'}</strong></div>
-                          <div>Series: <strong className="text-white">{selectedFabricatorSystem?.name || 'Nakoda B-50'}</strong></div>
+                          <div>Quantity: <strong className="text-white">{editingDesign.qty} Unit{editingDesign.qty > 1 ? 's' : ''}</strong></div>
+                          <div>Series: <strong className="text-white">{selectedFabricatorSystem?.name || editingDesign.series}</strong></div>
                         </div>
                       </div>
 
-                      <div className="p-3 bg-indigo-950/30 border border-indigo-500/30 rounded-2xl text-[11px] text-indigo-200 leading-relaxed">
-                        🤖 <strong>AI Fitter Assistant Active</strong><br />
-                        Review fabrication findings, hardware load limits, glass deflection risks, and interactive chat in the main workspace view to the right.
+                      <div className="p-3 bg-indigo-950/30 border border-indigo-500/30 rounded-2xl text-[11px] text-indigo-200 space-y-2 leading-relaxed">
+                        <div className="font-bold flex items-center gap-1.5 text-indigo-300">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>3 Optimization Sets Available:</span>
+                        </div>
+                        <ul className="space-y-1 text-[10px] text-slate-300 font-mono list-disc pl-4">
+                          <li><strong>Set 1:</strong> 20 Ft Commercial Stock (Max Efficiency)</li>
+                          <li><strong>Set 2:</strong> 15 Ft / 16 Ft Standard Stock (Minimal Scrap)</li>
+                          <li><strong>Set 3:</strong> Custom Manual Stock Selector (e.g. 2×20ft + 2×15ft)</li>
+                        </ul>
+                      </div>
+
+                      <div className="p-3 bg-slate-950 rounded-2xl border border-slate-900 text-[10px] text-slate-400 space-y-1">
+                        <span className="font-bold text-slate-300 block">💡 Shop Floor Fitter Note</span>
+                        <p>
+                          Profiles are automatically matched to the active system (Sash 16×45, Tracks, Vertical Styles, Interlocks). You can select individual profiles or review all cuts in the main workspace.
+                        </p>
                       </div>
                     </div>
                   )}
@@ -8911,7 +8928,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     ? 'bg-[#020617] border-slate-900'
                     : 'bg-white border-slate-200'
                   }`}
-                style={{ height: isFullScreen || activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' ? 'calc(100vh - 220px)' : '480px' }}
+                style={{ height: isFullScreen || activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' || activeEditorTab === 'ai_render' ? 'calc(100vh - 220px)' : '480px' }}
               >
                 {/* CAD Grid lines (Only drawn when not viewing reports/AI render) */}
                 {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && (
@@ -8948,7 +8965,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       : activeEditorTab === 'glass_opt'
                         ? `Glass Waste Optimizer - Nesting & Packing Layouts`
                         : activeEditorTab === 'ai_render'
-                          ? `AI Room Visualizer - ${editingDesign.name || 'Custom Design'}`
+                          ? `AI Profile Optimizer - Multi-Set Stock Cutting Engine (${editingDesign.name || 'Custom Design'})`
                           : `${is3DView ? `CAD Viewport 3D (${cadViewMode.replace('3d_', '').toUpperCase()})` : 'CAD Viewport 2D'} - ${getPresetLabel(editingDesign.preset)}`
                     }
                   </span>
@@ -9268,14 +9285,10 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     })()
                   ) : activeEditorTab === 'ai_render' ? (
                     <div className="w-full h-full min-h-[540px]">
-                      <AiFitterReviewer
+                      <DesignProfileOptimizer
                         design={editingDesign}
-                        onUpdateDesign={(updated) => updateProperties(updated)}
                         fabricatorSystem={selectedFabricatorSystem}
-                        onOpenTraceModal={(t) => {
-                          setActiveTrace(t);
-                          setTraceModalOpen(true);
-                        }}
+                        onUpdateDesign={(updated) => updateProperties(updated)}
                       />
                     </div>
                   ) : is3DView ? (
