@@ -18,25 +18,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     setError(null);
 
-    if (db.isSupabaseEnabled()) {
-      // For Supabase connection (if configured)
-      // Since this is a template client, in a real environment it would run supabase auth
-      // But we will simulate this or use Supabase client auth signin
-      // For simplicity and resilience, we handle credentials here
-      setError("Active Supabase auth schema is in bypass mode. Click 'Offline Demo Mode' to access local storage.");
-      setLoading(false);
-    } else {
-      // Fallback
-      if (email === 'admin@antigravity.com' && password === 'admin123') {
+    try {
+      const authenticated = await db.authenticateUser(email, password);
+      if (authenticated) {
         onLoginSuccess({
-          email: 'admin@antigravity.com',
-          role: 'Admin',
-          name: 'Shahnawaz Khan'
+          email: authenticated.email || `${authenticated.username}@antigravity.local`,
+          role: authenticated.role || 'Fitter',
+          name: authenticated.name || authenticated.username
         });
       } else {
-        setError("Invalid credentials. Try admin@antigravity.com / admin123 or use Demo Mode.");
-        setLoading(false);
+        setError("Invalid credentials. Please verify your username or password, or use Demo Mode.");
       }
+    } catch (err: any) {
+      setError(err.message || "Failed to authenticate. Please check server connection.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -77,18 +73,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
         <form onSubmit={handleLogin} className="space-y-5">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              Email Address
+              Username or Email
             </label>
             <div className="relative">
               <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-500">
                 <Shield className="w-5 h-5" />
               </span>
               <input
-                type="email"
+                type="text"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="fitter@antigravity.com"
+                placeholder="admin or fitter@antigravity.com"
                 className="w-full pl-10 pr-4 py-3 bg-slate-950/60 border border-slate-800 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 transition-all text-sm"
               />
             </div>

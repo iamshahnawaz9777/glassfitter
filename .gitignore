@@ -34,6 +34,8 @@ secrets.*
 
 # Database & Runtime configs
 database.db
+*.db
+backups/
 config.json
 mcp_config.json
 

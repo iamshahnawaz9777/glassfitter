@@ -9,6 +9,7 @@ import { Designs } from './views/Designs';
 import { GlassCutTool } from './views/GlassCutTool';
 import { SystemsView } from './views/Systems';
 import { AiProfileOptimizer } from './views/AiProfileOptimizer';
+import { Accounts } from './views/Accounts';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
 import { GlobalAiFitterDrawer } from './components/GlobalAiFitterDrawer';
@@ -33,7 +34,8 @@ import {
   ChevronRight,
   Layers,
   Bot,
-  BrainCircuit
+  BrainCircuit,
+  CreditCard
 } from 'lucide-react';
 
 interface User {
@@ -139,6 +141,7 @@ export default function App() {
     { id: 'designs', label: 'Designs Studio', icon: Ruler },
     { id: 'glass-cut-tool', label: 'Glass Cutting Tool', icon: Scissors },
     { id: 'settings', label: 'System Settings', icon: Settings },
+    { id: 'accounts', label: 'Accounts', icon: CreditCard },
   ];
 
   return (
@@ -470,6 +473,8 @@ export default function App() {
         return <GlassCutTool />;
       case 'settings':
         return <SettingsView />;
+      case 'accounts':
+        return <Accounts />;
       default:
         return <Dashboard {...props} />;
     }

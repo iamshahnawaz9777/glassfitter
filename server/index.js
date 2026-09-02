@@ -170,6 +170,18 @@ async function initDatabase() {
       )
     `);
 
+    await db.run(`
+      CREATE TABLE IF NOT EXISTS users (
+        id VARCHAR PRIMARY KEY,
+        username VARCHAR UNIQUE,
+        email VARCHAR,
+        password VARCHAR,
+        name VARCHAR,
+        role VARCHAR DEFAULT 'Fitter',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
     // 2. Migration: Self-healing check to alter existing databases to add V2 columns
     try { await db.run("ALTER TABLE window_types ADD COLUMN name_hi VARCHAR"); } catch(e) {}
     try { await db.run("ALTER TABLE hardware_inventory ADD COLUMN item_name_hi VARCHAR"); } catch(e) {}
@@ -201,6 +213,20 @@ async function initDatabase() {
       }
     } catch (err) {
       console.warn("Profile series seeding check failed:", err.message);
+    }
+
+    // Seed default Admin User if empty
+    try {
+      const uCheck = await db.all("SELECT COUNT(*) as count FROM users");
+      if ((uCheck[0]?.count || 0) === 0) {
+        console.log("Seeding default admin user account...");
+        await db.run(
+          "INSERT INTO users (id, username, email, password, name, role) VALUES (?, ?, ?, ?, ?, ?)",
+          ['usr-admin', 'admin', 'admin@antigravity.com', 'admin123', 'Shahnawaz Khan', 'Admin']
+        );
+      }
+    } catch (err) {
+      console.warn("Users seeding check failed:", err.message);
     }
   } catch (err) {
     console.error("Database initialization failed:", err);
@@ -393,6 +419,145 @@ const makeId = (prefix) => `${prefix}-${Math.random().toString(36).substr(2, 9)}
 // Health Check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', database: 'duckdb', file: dbFile });
+});
+
+// ----------------------------------------------------
+// USER MANAGEMENT & AUTHENTICATION ROUTES
+// ----------------------------------------------------
+
+// GET All Users
+app.get('/api/users', async (req, res) => {
+  try {
+    const list = await db.all("SELECT id, username, email, password, name, role, created_at FROM users ORDER BY created_at ASC");
+    res.json(list);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST Create or Update User
+app.post('/api/users', async (req, res) => {
+  const { id, username, email, password, name, role } = req.body;
+  try {
+    if (!username || !password || !name) {
+      return res.status(400).json({ error: "Username, password, and display name are required." });
+    }
+
+    if (id) {
+      // Check username uniqueness if changed
+      const existing = await db.get("SELECT id FROM users WHERE LOWER(username) = ? AND id != ?", [username.trim().toLowerCase(), id]);
+      if (existing) {
+        return res.status(400).json({ error: `Username "${username}" is already taken.` });
+      }
+
+      await db.run(
+        "UPDATE users SET username = ?, email = ?, password = ?, name = ?, role = ? WHERE id = ?",
+        [username.trim(), (email || '').trim(), password, name.trim(), role || 'Fitter', id]
+      );
+      const updated = await db.get("SELECT id, username, email, password, name, role, created_at FROM users WHERE id = ?", [id]);
+      return res.json(updated);
+    } else {
+      // Check duplicate username
+      const existing = await db.get("SELECT id FROM users WHERE LOWER(username) = ?", [username.trim().toLowerCase()]);
+      if (existing) {
+        return res.status(400).json({ error: `Username "${username}" already exists.` });
+      }
+
+      const newId = makeId('usr');
+      await db.run(
+        "INSERT INTO users (id, username, email, password, name, role) VALUES (?, ?, ?, ?, ?, ?)",
+        [newId, username.trim(), (email || '').trim(), password, name.trim(), role || 'Fitter']
+      );
+      const created = await db.get("SELECT id, username, email, password, name, role, created_at FROM users WHERE id = ?", [newId]);
+      return res.json(created);
+    }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT Update User by ID
+app.put('/api/users/:id', async (req, res) => {
+  const { id } = req.params;
+  const { username, email, password, name, role } = req.body;
+  try {
+    const current = await db.get("SELECT * FROM users WHERE id = ?", [id]);
+    if (!current) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    if (username) {
+      const existing = await db.get("SELECT id FROM users WHERE LOWER(username) = ? AND id != ?", [username.trim().toLowerCase(), id]);
+      if (existing) {
+        return res.status(400).json({ error: `Username "${username}" is already taken.` });
+      }
+    }
+
+    const updatedUsername = username ? username.trim() : current.username;
+    const updatedEmail = email !== undefined ? (email || '').trim() : current.email;
+    const updatedPassword = password ? password : current.password;
+    const updatedName = name ? name.trim() : current.name;
+    const updatedRole = role ? role : current.role;
+
+    await db.run(
+      "UPDATE users SET username = ?, email = ?, password = ?, name = ?, role = ? WHERE id = ?",
+      [updatedUsername, updatedEmail, updatedPassword, updatedName, updatedRole, id]
+    );
+    const user = await db.get("SELECT id, username, email, password, name, role, created_at FROM users WHERE id = ?", [id]);
+    res.json(user);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE User by ID
+app.delete('/api/users/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const allUsers = await db.all("SELECT id, role FROM users");
+    if (allUsers.length <= 1) {
+      return res.status(400).json({ error: "Cannot delete the only remaining user account." });
+    }
+    const target = allUsers.find(u => u.id === id);
+    if (target && target.role === 'Admin') {
+      const adminCount = allUsers.filter(u => u.role === 'Admin').length;
+      if (adminCount <= 1) {
+        return res.status(400).json({ error: "Cannot delete the only Admin account in the system." });
+      }
+    }
+
+    await db.run("DELETE FROM users WHERE id = ?", [id]);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST Authenticate / Login
+app.post('/api/auth/login', async (req, res) => {
+  const { usernameOrEmail, password } = req.body;
+  try {
+    if (!usernameOrEmail || !password) {
+      return res.status(400).json({ error: "Please enter your username or email, and password." });
+    }
+    const identifier = usernameOrEmail.trim().toLowerCase();
+    const user = await db.get(
+      "SELECT id, username, email, password, name, role, created_at FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?",
+      [identifier, identifier]
+    );
+    if (!user) {
+      return res.status(401).json({ error: "Invalid credentials: User not found." });
+    }
+    if (user.password !== password) {
+      return res.status(401).json({ error: "Invalid credentials: Password incorrect." });
+    }
+
+    // Return user info
+    const { password: _, ...safeUser } = user;
+    res.json({ success: true, user: safeUser });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // GET Window Types

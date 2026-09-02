@@ -58,9 +58,31 @@ export interface InventoryTransaction {
   created_at?: string;
 }
 
+export interface AppUser {
+  id: string;
+  username: string;
+  email?: string;
+  password?: string;
+  name: string;
+  role: 'Admin' | 'Fitter' | 'Fabricator' | 'Manager' | string;
+  created_at?: string;
+}
+
 // ----------------------------------------------------
 // DEFAULT SEED DATA
 // ----------------------------------------------------
+const DEFAULT_USERS: AppUser[] = [
+  {
+    id: 'usr-admin',
+    username: 'admin',
+    email: 'admin@antigravity.com',
+    password: 'admin123',
+    name: 'Shahnawaz Khan',
+    role: 'Admin',
+    created_at: new Date().toISOString()
+  }
+];
+
 const DEFAULT_WINDOW_TYPES: WindowType[] = [
   {
     id: 'wt-1',
@@ -370,11 +392,64 @@ class LocalDatabase {
   }
 
   constructor() {
+    this.initKey('wt_users', DEFAULT_USERS);
     this.initKey('wt_window_types', DEFAULT_WINDOW_TYPES);
     this.initKey('wt_hardware_inventory', DEFAULT_HARDWARE_ITEMS);
     this.initKey('wt_hardware_mapping', DEFAULT_HARDWARE_MAPPINGS);
     this.initKey('wt_assembly_steps', DEFAULT_ASSEMBLY_STEPS);
     this.initKey('wt_transactions', DEFAULT_TRANSACTIONS);
+  }
+
+  // Users Management
+  getUsers(): AppUser[] {
+    return JSON.parse(localStorage.getItem('wt_users') || '[]');
+  }
+
+  saveUser(user: Partial<AppUser>): AppUser {
+    const list = this.getUsers();
+    const existingIndex = list.findIndex(u => u.id === user.id || (user.username && u.username.toLowerCase() === user.username.toLowerCase()));
+    const now = new Date().toISOString();
+    let saved: AppUser;
+    if (existingIndex > -1) {
+      saved = {
+        ...list[existingIndex],
+        ...user,
+        created_at: list[existingIndex].created_at || now
+      } as AppUser;
+      list[existingIndex] = saved;
+    } else {
+      saved = {
+        id: user.id || `usr-${Math.random().toString(36).substr(2, 9)}`,
+        username: user.username || 'user',
+        email: user.email || '',
+        password: user.password || 'password123',
+        name: user.name || 'User',
+        role: user.role || 'Fitter',
+        created_at: now
+      };
+      list.push(saved);
+    }
+    localStorage.setItem('wt_users', JSON.stringify(list));
+    return saved;
+  }
+
+  deleteUser(id: string): void {
+    const list = this.getUsers().filter(u => u.id !== id);
+    localStorage.setItem('wt_users', JSON.stringify(list));
+  }
+
+  authenticateUser(usernameOrEmail: string, password: string): AppUser | null {
+    const list = this.getUsers();
+    const target = usernameOrEmail.trim().toLowerCase();
+    const user = list.find(u => 
+      (u.username && u.username.toLowerCase() === target) ||
+      (u.email && u.email.toLowerCase() === target)
+    );
+    if (!user) return null;
+    if (user.password === password) {
+      return user;
+    }
+    return null;
   }
 
   // Window Types
@@ -516,6 +591,54 @@ export const db = {
 
   isLocalServerEnabled: (): boolean => {
     return localServerActive;
+  },
+
+  // Users & Profile Management
+  getUsers: async (): Promise<AppUser[]> => {
+    const localData = await tryLocal<AppUser[]>('/users');
+    if (localData !== null) return localData;
+    return localDb.getUsers();
+  },
+
+  saveUser: async (user: Partial<AppUser>): Promise<AppUser> => {
+    const localData = await tryLocal<AppUser>('/users', {
+      method: 'POST',
+      body: JSON.stringify(user)
+    });
+    if (localData !== null) return localData;
+    return localDb.saveUser(user);
+  },
+
+  updateUser: async (id: string, user: Partial<AppUser>): Promise<AppUser> => {
+    const localData = await tryLocal<AppUser>(`/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(user)
+    });
+    if (localData !== null) return localData;
+    return localDb.saveUser({ ...user, id });
+  },
+
+  deleteUser: async (id: string): Promise<void> => {
+    const localData = await tryLocal<{ success: boolean }>(`/users/${id}`, {
+      method: 'DELETE'
+    });
+    if (localData !== null) return;
+    localDb.deleteUser(id);
+  },
+
+  authenticateUser: async (usernameOrEmail: string, password: string): Promise<AppUser | null> => {
+    try {
+      const res = await tryLocal<{ success: boolean; user: AppUser }>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ usernameOrEmail, password })
+      });
+      if (res && res.success && res.user) {
+        return res.user;
+      }
+    } catch (e) {
+      console.warn("Local server auth failed, testing localDb fallback:", e);
+    }
+    return localDb.authenticateUser(usernameOrEmail, password);
   },
 
   // Window Types
@@ -1442,5 +1565,10 @@ export const getFabricatorSystems = db.getFabricatorSystems;
 export const saveFabricatorSystem = db.saveFabricatorSystem;
 export const deleteFabricatorSystem = db.deleteFabricatorSystem;
 export const logCalculationFeedback = db.logCalculationFeedback;
+export const getUsers = db.getUsers;
+export const saveUser = db.saveUser;
+export const updateUser = db.updateUser;
+export const deleteUser = db.deleteUser;
+export const authenticateUser = db.authenticateUser;
 
 

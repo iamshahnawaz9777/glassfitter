@@ -13,8 +13,12 @@ import {
   Settings as EditIcon,
   Upload,
   Loader2,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Database,
+  FileText,
+  Sparkles
 } from 'lucide-react';
+import { ProfilesDatabaseViewer } from '../components/ProfilesDatabaseViewer';
 
 interface AssemblyStepsProps {
   windowProfiles: WindowType[];
@@ -33,6 +37,7 @@ export const AssemblySteps: React.FC<AssemblyStepsProps> = ({
   height,
   applyTolerance,
 }) => {
+  const [mainAssemblyTab, setMainAssemblyTab] = useState<'workflow' | 'profiles-db' | 'pdf-reader'>('workflow');
   const [currentLanguage, setCurrentLanguage] = useState<'en' | 'hi'>('en');
   const [steps, setSteps] = useState<CalculatedStep[]>([]);
   const [checkedSteps, setCheckedSteps] = useState<Record<number, boolean>>({});
@@ -199,8 +204,60 @@ export const AssemblySteps: React.FC<AssemblyStepsProps> = ({
         </div>
       </div>
 
-      {/* Progress Card */}
-      <section className="glass-panel rounded-2xl p-6 border border-white/5 flex flex-col md:flex-row items-center justify-between gap-6 shadow-lg">
+      {/* Sub-tabs Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800/80 pb-3">
+        <button
+          onClick={() => setMainAssemblyTab('workflow')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            mainAssemblyTab === 'workflow'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
+          }`}
+        >
+          <ListTodo className="w-4 h-4" />
+          <span>Live Assembly Workflow</span>
+        </button>
+
+        <button
+          onClick={() => setMainAssemblyTab('profiles-db')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            mainAssemblyTab === 'profiles-db'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
+          }`}
+        >
+          <Database className="w-4 h-4 text-indigo-400" />
+          <span>Profiles Database</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/20 text-white font-mono">
+            Nakoda
+          </span>
+        </button>
+
+        <button
+          onClick={() => setMainAssemblyTab('pdf-reader')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            mainAssemblyTab === 'pdf-reader'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
+          }`}
+        >
+          <FileText className="w-4 h-4 text-emerald-400" />
+          <span>PDF Catalog & AI Learner</span>
+        </button>
+      </div>
+
+      {mainAssemblyTab === 'profiles-db' && (
+        <ProfilesDatabaseViewer defaultView="database" />
+      )}
+
+      {mainAssemblyTab === 'pdf-reader' && (
+        <ProfilesDatabaseViewer defaultView="pdf" />
+      )}
+
+      {mainAssemblyTab === 'workflow' && (
+        <>
+          {/* Progress Card */}
+          <section className="glass-panel rounded-2xl p-6 border border-white/5 flex flex-col md:flex-row items-center justify-between gap-6 shadow-lg">
         <div className="flex items-center gap-4">
           <div className="w-16 h-16 rounded-full border-4 border-indigo-500/20 flex items-center justify-center relative">
             <span className="text-sm font-bold font-display text-white">{progressPercent}%</span>
@@ -460,6 +517,8 @@ export const AssemblySteps: React.FC<AssemblyStepsProps> = ({
             );
           })}
         </section>
+      )}
+        </>
       )}
     </div>
   );
