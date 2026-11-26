@@ -577,11 +577,20 @@ app.post('/api/window-types', async (req, res) => {
   try {
     let savedId = id;
     if (id) {
-      // Update
-      await db.run(
-        "UPDATE window_types SET name = ?, name_hi = ?, tracks = ?, width_formula = ?, height_formula = ?, glass_deduction_constant = ? WHERE id = ?",
-        [name, name_hi || null, tracks, width_formula, height_formula, glass_deduction_constant, id]
-      );
+      const existing = await db.get("SELECT id FROM window_types WHERE id = ?", [id]);
+      if (existing) {
+        // Update
+        await db.run(
+          "UPDATE window_types SET name = ?, name_hi = ?, tracks = ?, width_formula = ?, height_formula = ?, glass_deduction_constant = ? WHERE id = ?",
+          [name, name_hi || null, tracks, width_formula, height_formula, glass_deduction_constant, id]
+        );
+      } else {
+        // Insert with specified id
+        await db.run(
+          "INSERT INTO window_types (id, name, name_hi, tracks, width_formula, height_formula, glass_deduction_constant) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, name, name_hi || null, tracks, width_formula, height_formula, glass_deduction_constant]
+        );
+      }
     } else {
       // Insert
       savedId = makeId('wt');
@@ -646,10 +655,18 @@ app.post('/api/hardware-inventory', async (req, res) => {
   try {
     let savedId = id;
     if (id) {
-      await db.run(
-        "UPDATE hardware_inventory SET item_name = ?, item_name_hi = ?, item_type = ?, item_type_hi = ?, color = ?, current_stock = ?, min_stock_alert = ? WHERE id = ?",
-        [item_name, item_name_hi || null, item_type, item_type_hi || null, color, current_stock, min_stock_alert, id]
-      );
+      const existing = await db.get("SELECT id FROM hardware_inventory WHERE id = ?", [id]);
+      if (existing) {
+        await db.run(
+          "UPDATE hardware_inventory SET item_name = ?, item_name_hi = ?, item_type = ?, item_type_hi = ?, color = ?, current_stock = ?, min_stock_alert = ? WHERE id = ?",
+          [item_name, item_name_hi || null, item_type, item_type_hi || null, color, current_stock, min_stock_alert, id]
+        );
+      } else {
+        await db.run(
+          "INSERT INTO hardware_inventory (id, item_name, item_name_hi, item_type, item_type_hi, color, wireframe_url, current_stock, min_stock_alert) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)",
+          [id, item_name, item_name_hi || null, item_type, item_type_hi || null, color, current_stock, min_stock_alert]
+        );
+      }
     } else {
       savedId = makeId('hw');
       await db.run(
@@ -1455,14 +1472,22 @@ app.post('/api/database/select-folder', (req, res) => {
   });
 });
 
-// POST Create Backup
-app.post('/api/database/backup', async (req, res) => {
+// ----------------------------------------------------
+// BACKUP & CLOUD-SYNC SYSTEM
+// ----------------------------------------------------
+
+function createBackupFile(customReason = '') {
   try {
     const backupsDir = join(dbDir, 'backups');
     if (!fs.existsSync(backupsDir)) {
       fs.mkdirSync(backupsDir, { recursive: true });
     }
     
+    if (!fs.existsSync(dbFile)) {
+      console.warn("[Backup] Database file not found on disk:", dbFile);
+      return null;
+    }
+
     const now = new Date();
     const timestamp = now.getFullYear() +
       String(now.getMonth() + 1).padStart(2, '0') +
@@ -1476,8 +1501,52 @@ app.post('/api/database/backup', async (req, res) => {
     
     // Copy active DB file safely to the backups folder
     fs.copyFileSync(dbFile, backupFile);
-    
-    res.json({ success: true, backup_file: backupFile, name: backupName });
+    console.log(`[Backup] Local backup created: ${backupName} ${customReason ? `(${customReason})` : ''}`);
+
+    // Auto-prune old backups (keep maximum 30 latest backups)
+    try {
+      const files = fs.readdirSync(backupsDir)
+        .filter(f => f.startsWith('database_backup_') && f.endsWith('.db'))
+        .map(f => ({ name: f, time: fs.statSync(join(backupsDir, f)).mtime.getTime() }))
+        .sort((a, b) => b.time - a.time);
+
+      if (files.length > 30) {
+        const toDelete = files.slice(30);
+        for (const file of toDelete) {
+          try {
+            fs.unlinkSync(join(backupsDir, file.name));
+            console.log(`[Backup] Pruned older backup: ${file.name}`);
+          } catch (e) {}
+        }
+      }
+    } catch (pruneErr) {
+      console.warn("[Backup] Pruning warning:", pruneErr.message);
+    }
+
+    return { backup_file: backupFile, name: backupName };
+  } catch (err) {
+    console.error("[Backup] Backup creation failed:", err);
+    throw err;
+  }
+}
+
+// Automatic scheduled backup every 6 hours
+setInterval(() => {
+  try {
+    createBackupFile('Automatic 6-Hour Interval');
+  } catch (e) {
+    console.warn('[Auto-Backup] Interval error:', e.message);
+  }
+}, 6 * 60 * 60 * 1000);
+
+// POST Create Backup
+app.post('/api/database/backup', async (req, res) => {
+  try {
+    const result = createBackupFile('Manual User Request');
+    if (!result) {
+      return res.status(500).json({ error: "Failed to create backup: database file missing" });
+    }
+    res.json({ success: true, ...result });
   } catch (err) {
     console.error("Failed to create database backup:", err);
     res.status(500).json({ error: err.message });
@@ -1508,6 +1577,33 @@ app.get('/api/database/backups', (req, res) => {
   }
 });
 
+// GET Download specific Backup file
+app.get('/api/database/backups/:name/download', (req, res) => {
+  const { name } = req.params;
+  const backupsDir = join(dbDir, 'backups');
+  const backupPath = join(backupsDir, name);
+  if (!fs.existsSync(backupPath)) {
+    return res.status(404).json({ error: "Backup file not found." });
+  }
+  res.download(backupPath, name);
+});
+
+// DELETE specific Backup file
+app.delete('/api/database/backups/:name', (req, res) => {
+  const { name } = req.params;
+  const backupsDir = join(dbDir, 'backups');
+  const backupPath = join(backupsDir, name);
+  try {
+    if (fs.existsSync(backupPath)) {
+      fs.unlinkSync(backupPath);
+      return res.json({ success: true, deleted: name });
+    }
+    res.status(404).json({ error: "Backup file not found." });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST Restore Backup
 app.post('/api/database/backups/restore', async (req, res) => {
   const { name } = req.body;
@@ -1522,6 +1618,9 @@ app.post('/api/database/backups/restore', async (req, res) => {
       return res.status(404).json({ error: "Backup file not found." });
     }
     
+    // Safety snapshot of current database before restoring
+    createBackupFile('Pre-Restore Safety Snapshot');
+
     // Close active connection
     localDb.close();
     
@@ -1541,6 +1640,83 @@ app.post('/api/database/backups/restore', async (req, res) => {
   }
 });
 
+// POST Bi-directional Cloud & Local Sync
+app.post('/api/database/sync', async (req, res) => {
+  try {
+    if (!tursoDb.connected) {
+      return res.json({
+        success: true,
+        cloudConnected: false,
+        message: 'Turso Cloud DB is not connected. Local SQLite database is active and saving all data locally.'
+      });
+    }
+
+    let syncedCount = 0;
+    const tables = [
+      'window_types',
+      'hardware_inventory',
+      'window_hardware_mapping',
+      'window_assembly_steps',
+      'inventory_transactions',
+      'profile_series',
+      'fabricator_systems',
+      'users'
+    ];
+
+    for (const table of tables) {
+      try {
+        const localRows = await localDb.all(`SELECT * FROM ${table}`);
+        const tursoRows = await tursoDb.all(`SELECT * FROM ${table}`);
+
+        const localMap = new Map(localRows.map(r => [r.id, r]));
+        const tursoMap = new Map(tursoRows.map(r => [r.id, r]));
+
+        // Sync local to Turso
+        for (const [id, row] of localMap.entries()) {
+          if (!tursoMap.has(id)) {
+            const cols = Object.keys(row);
+            const placeholders = cols.map(() => '?').join(', ');
+            const values = cols.map(c => row[c]);
+            await tursoDb.run(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`, values);
+            syncedCount++;
+          }
+        }
+
+        // Sync Turso to local
+        for (const [id, row] of tursoMap.entries()) {
+          if (!localMap.has(id)) {
+            const cols = Object.keys(row);
+            const placeholders = cols.map(() => '?').join(', ');
+            const values = cols.map(c => row[c]);
+            await localDb.run(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`, values);
+            syncedCount++;
+          }
+        }
+      } catch (tableErr) {
+        console.warn(`[Sync Warning on ${table}]:`, tableErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      cloudConnected: true,
+      syncedRecords: syncedCount,
+      message: `Sync complete. ${syncedCount} missing records synchronized between Local SQLite and Turso Cloud.`
+    });
+  } catch (err) {
+    console.error("Database sync failed:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.listen(port, () => {
   console.log(`DuckDB local server listening at http://localhost:${port}`);
+  // Initial startup backup if needed
+  try {
+    const backupsDir = join(dbDir, 'backups');
+    const existingBackups = fs.existsSync(backupsDir) ? fs.readdirSync(backupsDir).filter(f => f.endsWith('.db')) : [];
+    if (existingBackups.length === 0) {
+      createBackupFile('Initial Server Startup');
+    }
+  } catch (e) {}
 });

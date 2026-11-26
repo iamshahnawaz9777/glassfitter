@@ -124,6 +124,36 @@ export default function Settings() {
     }
   };
 
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSyncCloud = async () => {
+    setSyncing(true);
+    setStatusMsg(null);
+    try {
+      const res = await db.syncCloudAndLocal();
+      setStatusMsg({
+        type: 'success',
+        text: res.message || 'Cloud and local databases successfully synchronized.'
+      });
+      await fetchBackups();
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Failed to sync database.' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDeleteBackup = async (name: string) => {
+    if (!window.confirm(`Delete backup "${name}"?`)) return;
+    try {
+      await db.deleteBackup(name);
+      setStatusMsg({ type: 'success', text: `Backup "${name}" deleted.` });
+      await fetchBackups();
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Failed to delete backup.' });
+    }
+  };
+
   const handleRestoreBackup = async (name: string) => {
     if (!window.confirm(`WARNING: Restoring the database from "${name}" will overwrite all current live data. Are you sure you want to proceed?`)) {
       return;
@@ -384,27 +414,47 @@ export default function Settings() {
             {/* Backup & Restore Operations */}
             <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 flex flex-col justify-between space-y-4">
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <RefreshCw className="w-4.5 h-4.5 text-indigo-400" />
                     Local Backup & Restore Manager
                   </h3>
-                  <button
-                    onClick={handleCreateBackup}
-                    disabled={!isLocalActive || backingUp}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer active:scale-95 transition-all"
-                  >
-                    {backingUp ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Database className="w-3.5 h-3.5" />
-                    )}
-                    Backup Now
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={handleSyncCloud}
+                      disabled={!isLocalActive || syncing}
+                      title="Bi-directional sync between local database and cloud"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 border border-slate-700 text-[11px] font-semibold text-indigo-300 cursor-pointer active:scale-95 transition-all"
+                    >
+                      {syncing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                      )}
+                      Sync Cloud
+                    </button>
+                    <button
+                      onClick={handleCreateBackup}
+                      disabled={!isLocalActive || backingUp}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer active:scale-95 transition-all"
+                    >
+                      {backingUp ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Database className="w-3.5 h-3.5" />
+                      )}
+                      Backup Now
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed mb-4">
-                  Backup your entire local configuration, Bhopal profiles, and inventory state to a safe local file. You can restore from any previous backup live.
-                </p>
+                <div className="flex items-center justify-between mb-3">
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Backup your entire local configuration, Bhopal profiles, and inventory to safe offline snapshots.
+                  </p>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[9px] font-semibold text-emerald-400 whitespace-nowrap ml-2">
+                    Auto-Backup: Active (6h)
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2 flex-1 max-h-[170px] overflow-auto pr-1">
@@ -416,22 +466,40 @@ export default function Settings() {
                   </div>
                 ) : (
                   backups.map((b) => (
-                    <div key={b.name} className="p-2.5 rounded-xl border border-slate-850 bg-slate-950/40 flex items-center justify-between text-xs">
+                    <div key={b.name} className="p-2.5 rounded-xl border border-slate-850 bg-slate-950/40 flex items-center justify-between text-xs hover:border-slate-800 transition-all">
                       <div className="space-y-0.5">
-                        <p className="font-semibold text-slate-200 font-mono text-[10px] truncate max-w-[200px]">{b.name}</p>
+                        <p className="font-semibold text-slate-200 font-mono text-[10px] truncate max-w-[170px]">{b.name}</p>
                         <div className="flex gap-2 text-[9px] text-slate-500">
                           <span>Size: {formatSize(b.size)}</span>
                           <span>•</span>
-                          <span>{new Date(b.createdAt).toLocaleString()}</span>
+                          <span>{new Date(b.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} {new Date(b.createdAt).toLocaleDateString()}</span>
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleRestoreBackup(b.name)}
-                        disabled={restoringName !== null}
-                        className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-850 text-indigo-400 hover:text-indigo-300 font-bold disabled:opacity-50 text-[10px] transition-all cursor-pointer"
-                      >
-                        {restoringName === b.name ? 'Restoring...' : 'Restore'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={db.downloadBackupUrl(b.name)}
+                          download={b.name}
+                          title="Download this backup file"
+                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 hover:text-white transition-all cursor-pointer"
+                        >
+                          <Download className="w-3 h-3 text-indigo-400" />
+                        </a>
+                        <button
+                          onClick={() => handleRestoreBackup(b.name)}
+                          disabled={restoringName !== null}
+                          title="Restore live database from this backup"
+                          className="px-2 py-1 rounded-lg bg-indigo-950/60 border border-indigo-800/50 hover:bg-indigo-900/60 text-indigo-300 font-bold disabled:opacity-50 text-[10px] transition-all cursor-pointer"
+                        >
+                          {restoringName === b.name ? 'Restoring...' : 'Restore'}
+                        </button>
+                        <button
+                          onClick={() => handleDeleteBackup(b.name)}
+                          title="Delete this backup"
+                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-red-950/50 hover:border-red-800/60 text-slate-500 hover:text-red-400 transition-all cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}

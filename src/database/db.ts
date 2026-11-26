@@ -964,6 +964,27 @@ export const db = {
     return data.success;
   },
 
+  deleteBackup: async (name: string): Promise<boolean> => {
+    const res = await fetch(`http://localhost:3001/api/database/backups/${encodeURIComponent(name)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error("Failed to delete backup file.");
+    const data = await res.json();
+    return data.success;
+  },
+
+  downloadBackupUrl: (name: string): string => {
+    return `http://localhost:3001/api/database/backups/${encodeURIComponent(name)}/download`;
+  },
+
+  syncCloudAndLocal: async (): Promise<{ success: boolean; cloudConnected: boolean; syncedRecords: number; message: string }> => {
+    const res = await fetch('http://localhost:3001/api/database/sync', {
+      method: 'POST'
+    });
+    if (!res.ok) throw new Error("Failed to synchronize cloud and local databases.");
+    return await res.json();
+  },
+
   uploadImage: async (file: File): Promise<string> => {
     // 1. If local SQL API is active
     if (localServerActive) {

@@ -57,8 +57,10 @@ import {
   AlertTriangle,
   ShieldCheck,
   Upload,
-  Link
+  Link,
+  Receipt
 } from 'lucide-react';
+import { QuotationMaker } from '../components/QuotationMaker';
 
 interface Hole {
   id: string;
@@ -78,6 +80,8 @@ interface PanelConfig {
   handleType?: 'none' | 'd-handle' | 'recessed' | 'lever' | 'pull-lock';
   handleSide?: 'left' | 'right';
   handleHeight?: number;
+  placement?: 'side' | 'top_overlay'; // 'side' (adjacent) or 'top_overlay' (layered on top of target panel)
+  overlayTargetPanelId?: number; // ID of the panel it sits on top of (e.g. 1 for S1)
 }
 
 interface CustomReport {
@@ -402,10 +406,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     }
   });
 
-  const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog' | 'report'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'project' | 'catalog' | 'report' | 'quotation'>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('printProjectReport') === 'true') return 'report';
+      if (params.get('printQuotation') === 'true') return 'quotation';
     } catch {}
     return 'project';
   });
@@ -432,6 +437,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [aiRecommendation, setAiRecommendation] = useState<string>('');
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [glassTabMode, setGlassTabMode] = useState<'global' | 'panel'>('global');
+  const [newPanelPlacementMode, setNewPanelPlacementMode] = useState<'side' | 'top_overlay'>('top_overlay');
+  const [newPanelOverlayTargetId, setNewPanelOverlayTargetId] = useState<number>(1);
 
   // Fabricator Systems & Calculation Trace State
   const [fabricatorSystems, setFabricatorSystems] = useState<FabricatorSystem[]>([]);
@@ -615,7 +622,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'ai_render' | 'glass_opt'>('profile');
+  const [activeEditorTab, setActiveEditorTab] = useState<'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'quotation' | 'ai_render' | 'glass_opt'>('profile');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
@@ -651,6 +658,290 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [currentTool, setCurrentTool] = useState<'select' | 'hand' | 'text' | 'line' | 'arrow' | 'double-arrow'>('select');
   const [activeDragFrame, setActiveDragFrame] = useState<{ type: 'main' | 'sub'; index?: number } | null>(null);
   const [frameDragStart, setFrameDragStart] = useState<{ x: number; y: number; frameX: number; frameY: number } | null>(null);
+
+  // Sizing mode for manual custom panes: false = independent custom sizes (doesn't alter other panes), true = auto-balance
+  const [isAutoBalancePanes, setIsAutoBalancePanes] = useState<boolean>(false);
+
+  const handleUpdatePaneWidth = (i: number, newValRaw: number) => {
+    if (!editingDesign) return;
+    const newVal = Math.max(50, newValRaw || 50);
+    const currentWidths = [...getPaneWidths(editingDesign)];
+    if (i < 0 || i >= currentWidths.length) return;
+
+    const configs = editingDesign.panelConfigs || [];
+    const thisPanel = configs[i];
+    const isThisOverlay = thisPanel?.placement === 'top_overlay';
+
+    if (!isAutoBalancePanes) {
+      // Independent Custom Size: change ONLY this panel's width!
+      currentWidths[i] = newVal;
+      // If it's a side panel, total window width equals sum of side panels
+      const sideWidthsTotal = currentWidths.reduce((acc, w, idx) => {
+        const p = configs[idx];
+        return p && p.placement === 'top_overlay' ? acc : acc + w;
+      }, 0);
+      updateProperties({
+        customPaneWidths: currentWidths,
+        paneWidthMode: 'manual',
+        width: isThisOverlay ? editingDesign.width : Math.max(50, sideWidthsTotal)
+      });
+    } else {
+      // Auto-Balance: adjust remaining side panels to preserve total window width
+      if (isThisOverlay) {
+        currentWidths[i] = newVal;
+        updateProperties({
+          customPaneWidths: currentWidths,
+          paneWidthMode: 'manual'
+        });
+        return;
+      }
+
+      const oldVal = currentWidths[i];
+      const diff = newVal - oldVal;
+      const otherPanesTotal = currentWidths.reduce((acc, val, idx) => {
+        const p = configs[idx];
+        return idx !== i && (!p || p.placement !== 'top_overlay') ? acc + val : acc;
+      }, 0);
+
+      let updatedWidths = currentWidths.map((val, idx) => {
+        if (idx === i) return newVal;
+        const p = configs[idx];
+        if (p && p.placement === 'top_overlay') return val;
+        if (otherPanesTotal === 0) return val;
+        const factor = val / otherPanesTotal;
+        return Math.max(50, Math.round(val - diff * factor));
+      });
+
+      const sideSum = updatedWidths.reduce((acc, val, idx) => {
+        const p = configs[idx];
+        return p && p.placement === 'top_overlay' ? acc : acc + val;
+      }, 0);
+      const correction = editingDesign.width - sideSum;
+      const adjIdx = updatedWidths.findIndex((_, idx) => {
+        const p = configs[idx];
+        return idx !== i && (!p || p.placement !== 'top_overlay');
+      });
+      if (adjIdx !== -1) {
+        updatedWidths[adjIdx] = Math.max(50, updatedWidths[adjIdx] + correction);
+      }
+
+      updateProperties({
+        customPaneWidths: updatedWidths,
+        paneWidthMode: 'manual'
+      });
+    }
+  };
+
+  // Custom Track & Panel Handlers for Manual Custom Windows
+  const handleAddOneTrackAndPanel = (customGlass?: string, forcePlacement?: 'side' | 'top_overlay', forceTargetId?: number) => {
+    if (!editingDesign) return;
+    const currentTracks = editingDesign.tracks || 2;
+    const newTrack = currentTracks + 1;
+    const existingConfigs: PanelConfig[] = editingDesign.panelConfigs && editingDesign.panelConfigs.length > 0
+      ? [...editingDesign.panelConfigs]
+      : (getPaneWidths({ ...editingDesign, paneWidthMode: 'auto' }).map((_, idx) => ({
+          id: idx + 1,
+          track: (idx % currentTracks) + 1,
+          type: 'sliding' as const,
+          direction: 'left' as const,
+          glass: editingDesign.glass,
+          placement: 'side' as const
+        })));
+
+    const isMeshPreset = customGlass && (customGlass.toUpperCase().includes('MESH') || customGlass.toUpperCase().includes('SCREEN') || customGlass.toUpperCase().includes('NET'));
+    const placementMode = forcePlacement || (isMeshPreset ? 'top_overlay' : newPanelPlacementMode);
+    const targetId = forceTargetId || newPanelOverlayTargetId || existingConfigs[0]?.id || 1;
+
+    const nextId = Math.max(0, ...existingConfigs.map(p => p.id)) + 1;
+    const newPanel: PanelConfig = {
+      id: nextId,
+      track: newTrack,
+      type: 'sliding',
+      direction: 'left',
+      glass: customGlass || (placementMode === 'top_overlay' ? 'SS 304 FLY MESH' : editingDesign.glass),
+      placement: placementMode,
+      overlayTargetPanelId: placementMode === 'top_overlay' ? targetId : undefined
+    };
+
+    const updatedConfigs = [...existingConfigs, newPanel];
+
+    // Compute appropriate pane widths
+    const sidePanels = updatedConfigs.filter(p => p.placement !== 'top_overlay');
+    const sideCount = Math.max(1, sidePanels.length);
+    const baseW = Math.floor(editingDesign.width / sideCount);
+    const rem = editingDesign.width - (baseW * sideCount);
+    const sideWidths = Array.from({ length: sideCount }, (_, i) => (i === sideCount - 1 ? baseW + rem : baseW));
+
+    const sideWidthMap = new Map<number, number>();
+    sidePanels.forEach((p, idx) => {
+      sideWidthMap.set(p.id, sideWidths[idx]);
+    });
+
+    const newWidths = updatedConfigs.map(p => {
+      if (p.placement === 'top_overlay') {
+        const tId = p.overlayTargetPanelId || sidePanels[0]?.id || 1;
+        return sideWidthMap.get(tId) || baseW;
+      }
+      return sideWidthMap.get(p.id) || baseW;
+    });
+
+    updateProperties({
+      tracks: newTrack,
+      panelConfigs: updatedConfigs,
+      paneWidthMode: 'manual',
+      customPaneWidths: newWidths
+    });
+  };
+
+  const handleAddPanelOnly = (customGlass?: string, forcePlacement?: 'side' | 'top_overlay', forceTargetId?: number) => {
+    if (!editingDesign) return;
+    const currentTracks = editingDesign.tracks || 2;
+    const existingConfigs: PanelConfig[] = editingDesign.panelConfigs && editingDesign.panelConfigs.length > 0
+      ? [...editingDesign.panelConfigs]
+      : (getPaneWidths({ ...editingDesign, paneWidthMode: 'auto' }).map((_, idx) => ({
+          id: idx + 1,
+          track: (idx % currentTracks) + 1,
+          type: 'sliding' as const,
+          direction: 'left' as const,
+          glass: editingDesign.glass,
+          placement: 'side' as const
+        })));
+
+    const isMeshPreset = customGlass && (customGlass.toUpperCase().includes('MESH') || customGlass.toUpperCase().includes('SCREEN') || customGlass.toUpperCase().includes('NET'));
+    const placementMode = forcePlacement || (isMeshPreset ? 'top_overlay' : newPanelPlacementMode);
+    const targetId = forceTargetId || newPanelOverlayTargetId || existingConfigs[0]?.id || 1;
+
+    const nextId = Math.max(0, ...existingConfigs.map(p => p.id)) + 1;
+    const newPanel: PanelConfig = {
+      id: nextId,
+      track: currentTracks,
+      type: 'sliding',
+      direction: 'left',
+      glass: customGlass || (placementMode === 'top_overlay' ? 'SS 304 FLY MESH' : editingDesign.glass),
+      placement: placementMode,
+      overlayTargetPanelId: placementMode === 'top_overlay' ? targetId : undefined
+    };
+
+    const updatedConfigs = [...existingConfigs, newPanel];
+
+    const sidePanels = updatedConfigs.filter(p => p.placement !== 'top_overlay');
+    const sideCount = Math.max(1, sidePanels.length);
+    const baseW = Math.floor(editingDesign.width / sideCount);
+    const rem = editingDesign.width - (baseW * sideCount);
+    const sideWidths = Array.from({ length: sideCount }, (_, i) => (i === sideCount - 1 ? baseW + rem : baseW));
+
+    const sideWidthMap = new Map<number, number>();
+    sidePanels.forEach((p, idx) => {
+      sideWidthMap.set(p.id, sideWidths[idx]);
+    });
+
+    const newWidths = updatedConfigs.map(p => {
+      if (p.placement === 'top_overlay') {
+        const tId = p.overlayTargetPanelId || sidePanels[0]?.id || 1;
+        return sideWidthMap.get(tId) || baseW;
+      }
+      return sideWidthMap.get(p.id) || baseW;
+    });
+
+    updateProperties({
+      panelConfigs: updatedConfigs,
+      paneWidthMode: 'manual',
+      customPaneWidths: newWidths
+    });
+  };
+
+  const handleUpdatePanelPlacement = (panelId: number, placement: 'side' | 'top_overlay') => {
+    if (!editingDesign || !editingDesign.panelConfigs) return;
+    const updated = editingDesign.panelConfigs.map(p => {
+      if (p.id === panelId) {
+        const otherPanel = editingDesign.panelConfigs?.find(o => o.id !== panelId);
+        const targetId = p.overlayTargetPanelId || otherPanel?.id || 1;
+        return {
+          ...p,
+          placement,
+          overlayTargetPanelId: placement === 'top_overlay' ? targetId : undefined
+        };
+      }
+      return p;
+    });
+
+    const sidePanels = updated.filter(p => p.placement !== 'top_overlay');
+    const sideCount = Math.max(1, sidePanels.length);
+    const baseW = Math.floor(editingDesign.width / sideCount);
+    const rem = editingDesign.width - (baseW * sideCount);
+    const sideWidths = Array.from({ length: sideCount }, (_, i) => (i === sideCount - 1 ? baseW + rem : baseW));
+
+    const sideWidthMap = new Map<number, number>();
+    sidePanels.forEach((p, idx) => {
+      sideWidthMap.set(p.id, sideWidths[idx]);
+    });
+
+    const newWidths = updated.map(p => {
+      if (p.placement === 'top_overlay') {
+        const tId = p.overlayTargetPanelId || sidePanels[0]?.id || 1;
+        return sideWidthMap.get(tId) || baseW;
+      }
+      return sideWidthMap.get(p.id) || baseW;
+    });
+
+    updateProperties({
+      panelConfigs: updated,
+      customPaneWidths: newWidths
+    });
+  };
+
+  const handleUpdateOverlayTarget = (panelId: number, targetId: number) => {
+    if (!editingDesign || !editingDesign.panelConfigs) return;
+    const updated = editingDesign.panelConfigs.map(p =>
+      p.id === panelId ? { ...p, overlayTargetPanelId: targetId } : p
+    );
+    updateProperty('panelConfigs', updated);
+  };
+
+  const handleDeletePanel = (panelId: number) => {
+    if (!editingDesign) return;
+    const existingConfigs = editingDesign.panelConfigs || [];
+    if (existingConfigs.length <= 1) return; // Keep at least one panel
+
+    const updatedConfigs = existingConfigs
+      .filter(p => p.id !== panelId)
+      .map(p => {
+        // If an overlay was pointing to the deleted panel, redirect it
+        if (p.overlayTargetPanelId === panelId) {
+          const fallback = existingConfigs.find(o => o.id !== panelId && o.id !== p.id);
+          return { ...p, overlayTargetPanelId: fallback?.id || 1 };
+        }
+        return p;
+      });
+
+    const sidePanels = updatedConfigs.filter(p => p.placement !== 'top_overlay');
+    const sideCount = Math.max(1, sidePanels.length);
+    const baseW = Math.floor(editingDesign.width / sideCount);
+    const rem = editingDesign.width - (baseW * sideCount);
+    const sideWidths = Array.from({ length: sideCount }, (_, i) => (i === sideCount - 1 ? baseW + rem : baseW));
+
+    const sideWidthMap = new Map<number, number>();
+    sidePanels.forEach((p, idx) => {
+      sideWidthMap.set(p.id, sideWidths[idx]);
+    });
+
+    const newWidths = updatedConfigs.map(p => {
+      if (p.placement === 'top_overlay') {
+        const tId = p.overlayTargetPanelId || sidePanels[0]?.id || 1;
+        return sideWidthMap.get(tId) || baseW;
+      }
+      return sideWidthMap.get(p.id) || baseW;
+    });
+
+    const maxTrack = Math.max(1, ...updatedConfigs.map(p => p.track));
+
+    updateProperties({
+      tracks: Math.min(editingDesign.tracks, Math.max(maxTrack, 1)),
+      panelConfigs: updatedConfigs,
+      paneWidthMode: 'manual',
+      customPaneWidths: newWidths
+    });
+  };
 
   // Annotation tool states
   const [annotationColor, setAnnotationColor] = useState<string>('#4f46e5');
@@ -1122,11 +1413,53 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Computes pane division widths based on total width and preset type
   const getPaneWidths = (d: Design): number[] => {
     if (d.paneWidthMode === 'manual' && d.customPaneWidths && d.customPaneWidths.length > 0) {
-      return d.customPaneWidths;
+      if (!d.panelConfigs || d.customPaneWidths.length === d.panelConfigs.length) {
+        return d.customPaneWidths;
+      }
     }
 
     const width = d.width;
     const preset = d.preset;
+
+    // Handle custom panel configurations (accounting for side vs overlay panels)
+    if (d.panelConfigs && d.panelConfigs.length > 0) {
+      const sideConfigs = d.panelConfigs.filter(p => p.placement !== 'top_overlay');
+      const sideCount = sideConfigs.length > 0 ? sideConfigs.length : d.panelConfigs.length;
+
+      let sideWidths: number[];
+      if (sideCount === 1) {
+        sideWidths = [width];
+      } else if (sideCount === 2) {
+        const w1 = Math.round(width * 0.5);
+        sideWidths = [w1, width - w1];
+      } else if (sideCount === 3) {
+        const w1 = Math.round(width * 0.333);
+        const w2 = Math.round(width * 0.334);
+        sideWidths = [w1, w2, width - w1 - w2];
+      } else if (sideCount === 4) {
+        const w1 = Math.round(width * 0.25);
+        const w2 = Math.round(width * 0.25);
+        const w3 = Math.round(width * 0.25);
+        sideWidths = [w1, w2, w3, width - w1 - w2 - w3];
+      } else {
+        const single = Math.floor(width / sideCount);
+        const rem = width - (single * sideCount);
+        sideWidths = Array.from({ length: sideCount }, (_, i) => (i === sideCount - 1 ? single + rem : single));
+      }
+
+      const sideWidthMap = new Map<number, number>();
+      sideConfigs.forEach((p, idx) => {
+        sideWidthMap.set(p.id, sideWidths[idx] ?? Math.floor(width / sideCount));
+      });
+
+      return d.panelConfigs.map(p => {
+        if (p.placement === 'top_overlay') {
+          const targetId = p.overlayTargetPanelId || sideConfigs[0]?.id || 1;
+          return sideWidthMap.get(targetId) || Math.floor(width / Math.max(1, sideCount));
+        }
+        return sideWidthMap.get(p.id) || Math.floor(width / Math.max(1, sideCount));
+      });
+    }
 
     if (preset === 'fixed-1') {
       return [width];
@@ -1175,7 +1508,10 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Dynamically creates default panel configs if missing or mismatched size
   const ensurePanelConfigs = (d: Design): Design => {
     const paneWidths = getPaneWidths({ ...d, paneWidthMode: 'auto' });
-    if (d.panelConfigs && d.panelConfigs.length === paneWidths.length) {
+    // If panelConfigs already exist and have MORE panels than the auto-computed count,
+    // it means the user manually added panels — preserve them as-is.
+    // Preserve custom panel configurations
+    if (d.panelConfigs && d.panelConfigs.length > 0) {
       return d;
     }
 
@@ -1628,7 +1964,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       }
 
       // Proportional scaling of custom pane widths if total width changes in manual mode
-      if ('width' in changes && prev.paneWidthMode === 'manual' && prev.customPaneWidths) {
+      if ('width' in changes && !('customPaneWidths' in changes) && prev.paneWidthMode === 'manual' && prev.customPaneWidths) {
         const oldW = prev.width;
         const newW = changes.width as number;
         const scaleFactor = newW / oldW;
@@ -1857,6 +2193,43 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       const bT_svg = bT * scale;
       const bB_svg = bB * scale;
 
+      // Distinguish base side panels from layered overlay panels
+      const sideConfigs = renderConfigs.filter(c => c.placement !== 'top_overlay');
+      const effectiveSideConfigs = sideConfigs.length > 0 ? sideConfigs : renderConfigs;
+
+      // Map panel ID to its calculated horizontal position (paneX) and width (paneW)
+      const panelLayoutMap = new Map<number, { paneX: number; paneW: number }>();
+      let runningSideX = tL_svg;
+      effectiveSideConfigs.forEach(conf => {
+        const cIdx = renderConfigs.indexOf(conf);
+        const pw = (cIdx >= 0 && paneWidths[cIdx]) ? paneWidths[cIdx] : Math.floor(innerWidth / effectiveSideConfigs.length);
+        const paneW = pw * scale;
+        panelLayoutMap.set(conf.id, { paneX: runningSideX, paneW });
+        runningSideX += paneW;
+      });
+
+      // Overlay panels share the paneX and width of their target panel (or first side panel)
+      renderConfigs.forEach(conf => {
+        if (conf.placement === 'top_overlay' && !panelLayoutMap.has(conf.id)) {
+          const targetId = conf.overlayTargetPanelId || effectiveSideConfigs[0]?.id || 1;
+          const targetLayout = panelLayoutMap.get(targetId) || { paneX: tL_svg, paneW: (paneWidths[0] || 100) * scale };
+          const cIdx = renderConfigs.indexOf(conf);
+          const pw = (cIdx >= 0 && paneWidths[cIdx]) ? paneWidths[cIdx] * scale : targetLayout.paneW;
+          panelLayoutMap.set(conf.id, { paneX: targetLayout.paneX, paneW: pw });
+        }
+      });
+
+      // Render base side panels first, then overlay panels on top
+      const basePanelsWithIdx = renderConfigs
+        .map((conf, index) => ({ conf, index }))
+        .filter(item => item.conf.placement !== 'top_overlay');
+
+      const overlayPanelsWithIdx = renderConfigs
+        .map((conf, index) => ({ conf, index }))
+        .filter(item => item.conf.placement === 'top_overlay');
+
+      const orderedRenderPanels = [...basePanelsWithIdx, ...overlayPanelsWithIdx];
+
       const frameId = isSub ? `sub-${subIndex}` : `main-${d.id}`;
 
       const outerPath = `M 0,0 Q ${frameSvgW / 2},${-bT_svg} ${frameSvgW},0 Q ${frameSvgW + bR_svg},${frameSvgH / 2} ${frameSvgW},${frameSvgH} Q ${frameSvgW / 2},${frameSvgH + bB_svg} 0,${frameSvgH} Q ${-bL_svg},${frameSvgH / 2} 0,0 Z`;
@@ -1893,36 +2266,43 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
           {/* 2. Glass / Mesh panes clipped inside the arched frame */}
           <g clipPath={`url(#clip-${frameId})`}>
-            {paneWidths.map((pw, index) => {
-              const paneX = tL_svg + (paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale);
-              const paneW = pw * scale;
-              const borderSpacing = isCard ? 1.5 : 3;
+            {orderedRenderPanels.map(({ conf, index }) => {
+              const layout = panelLayoutMap.get(conf.id) || {
+                paneX: tL_svg + (paneWidths.slice(0, index).reduce((acc, curr) => acc + curr, 0) * scale),
+                paneW: (paneWidths[index] || 100) * scale
+              };
+              const paneX = layout.paneX;
+              const paneW = layout.paneW;
+              const isOverlay = conf.placement === 'top_overlay';
+              const borderSpacing = isCard ? 1.5 : (isOverlay ? 3.5 : 3);
 
-              const offset = paneOffsets[index] * scale;
+              const offset = (paneOffsets[index] || 0) * scale;
               const renderX = paneX + borderSpacing + offset;
-              const renderW = paneW - (borderSpacing * 2);
-              const renderH = frameSvgH - tT_svg - tB_svg - (borderSpacing * 2);
+              const renderW = Math.max(10, paneW - (borderSpacing * 2));
+              const renderH = Math.max(10, frameSvgH - tT_svg - tB_svg - (borderSpacing * 2));
               const renderY = tT_svg + borderSpacing;
 
-              const conf = renderConfigs[index];
-              const isFixed = conf ? conf.type === 'fixed' : false;
-              const isOpenable = conf ? conf.type === 'openable' : false;
-              const slideDir = conf ? conf.direction : 'left';
+              const isFixed = conf.type === 'fixed';
+              const isOpenable = conf.type === 'openable';
+              const slideDir = conf.direction;
 
-              const panelGlass = conf?.glass || d.glass;
-              const panelColor = conf?.color;
+              const panelGlass = conf.glass || d.glass;
+              const panelColor = conf.color;
               const { fill: paneFill, isMesh } = getGlassPanelStyle(panelGlass, panelColor);
 
+              const panelStroke = isOpenable ? '#f59e0b' : (isOverlay ? '#a855f7' : strokeColor);
+              const panelStrokeWidth = isCard ? 1.5 : (isOverlay ? 2.5 : 3.5);
+
               return (
-                <g key={index} className="transition-transform duration-200">
+                <g key={conf.id} className="transition-transform duration-200">
                   <rect
                     x={renderX}
                     y={renderY}
                     width={renderW}
                     height={renderH}
-                    fill={paneFill}
-                    stroke={isOpenable ? '#f59e0b' : strokeColor}
-                    strokeWidth={isCard ? 1.5 : 3.5}
+                    fill={isOverlay ? (isMesh ? 'rgba(88, 28, 135, 0.22)' : 'rgba(56, 189, 248, 0.25)') : paneFill}
+                    stroke={panelStroke}
+                    strokeWidth={panelStrokeWidth}
                     className="transition-colors duration-300"
                   />
 
@@ -1933,6 +2313,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       width={renderW}
                       height={renderH}
                       fill="url(#meshPattern)"
+                      className="pointer-events-none"
                     />
                   )}
 
@@ -2087,10 +2468,27 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   })()}
 
                   {!isCard && (
-                    <g transform={`translate(${renderX + renderW / 2}, ${renderY + 18})`}>
-                      <rect x={-10} y={-8} width={20} height={13} rx={2} fill="#0f172a" stroke="rgba(255,255,255,0.2)" strokeWidth={0.5} />
-                      <text textAnchor="middle" y={2} fill="#f1f5f9" fontSize={8} fontWeight="bold">
-                        S{isInsideView ? index + 1 : paneWidths.length - index}
+                    <g transform={`translate(${renderX + renderW / 2}, ${renderY + (isOverlay ? 34 : 18)})`}>
+                      <rect
+                        x={isOverlay ? -30 : -10}
+                        y={-8}
+                        width={isOverlay ? 60 : 20}
+                        height={13}
+                        rx={2}
+                        fill={isOverlay ? '#3b0764' : '#0f172a'}
+                        stroke={isOverlay ? '#c084fc' : 'rgba(255,255,255,0.2)'}
+                        strokeWidth={0.5}
+                      />
+                      <text
+                        textAnchor="middle"
+                        y={2}
+                        fill={isOverlay ? '#f3e8ff' : '#f1f5f9'}
+                        fontSize={isOverlay ? 7 : 8}
+                        fontWeight="bold"
+                      >
+                        {isOverlay
+                          ? `S${conf.id} 🦟 T${conf.track}`
+                          : `S${isInsideView ? index + 1 : paneWidths.length - index}`}
                       </text>
                     </g>
                   )}
@@ -2176,9 +2574,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
             return (
               <g className="panel-dims" style={{ pointerEvents: 'none' }}>
-                {paneWidths.map((pw, idx) => {
-                  const paneX = tL_svg + paneWidths.slice(0, idx).reduce((a, b) => a + b, 0) * scale;
-                  const paneWsvg = pw * scale;
+                {effectiveSideConfigs.map((sideConf, idx) => {
+                  const sideLayout = panelLayoutMap.get(sideConf.id) || { paneX: tL_svg, paneW: 100 * scale };
+                  const paneX = sideLayout.paneX;
+                  const paneWsvg = sideLayout.paneW;
+                  const pw = paneWsvg / scale;
                   const cx = paneX + paneWsvg / 2;
 
                   // dim line segment for this pane
@@ -3276,49 +3676,62 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             })}
 
             {/* Pane Overlap Blocks */}
-            {paneWidths.map((_pw, i) => {
-              const conf = renderConfigs[i];
-              // Default to dynamic track assignment from config
-              const trackNum = conf ? conf.track : (i % trackCount + 1);
-              const trackIndex = Math.min(trackNum - 1, trackCount - 1);
+            {(() => {
+              const sideConfigs = renderConfigs.filter(c => c.placement !== 'top_overlay');
+              const effectiveSideConfigs = sideConfigs.length > 0 ? sideConfigs : renderConfigs;
 
-              const y = trackOffsetY + trackIndex * (trackHeight + trackSpacing) - 2.5;
+              return renderConfigs.map((conf, i) => {
+                const trackNum = conf ? conf.track : (i % trackCount + 1);
+                const trackIndex = Math.min(trackNum - 1, trackCount - 1);
+                const y = trackOffsetY + trackIndex * (trackHeight + trackSpacing) - 2.5;
 
-              const panelW = 80;
-              const stepX = (svgW - 20 - panelW) / Math.max(1, paneWidths.length - 1);
+                const panelW = 80;
+                const stepX = (svgW - 20 - panelW) / Math.max(1, effectiveSideConfigs.length - 1);
 
-              // Shift track blocks according to slide offsets
-              const xOffset = paneOffsets[i] * 0.15; // smaller scaling for track preview
-              const x = 10 + (i * stepX) + xOffset;
+                let targetSideIdx = 0;
+                if (conf?.placement === 'top_overlay') {
+                  const targetId = conf.overlayTargetPanelId || effectiveSideConfigs[0]?.id || 1;
+                  const foundIdx = effectiveSideConfigs.findIndex(p => p.id === targetId);
+                  targetSideIdx = foundIdx >= 0 ? foundIdx : 0;
+                } else {
+                  const foundIdx = effectiveSideConfigs.findIndex(p => p.id === conf.id);
+                  targetSideIdx = foundIdx >= 0 ? foundIdx : i;
+                }
 
-              const isFixed = conf ? conf.type === 'fixed' : false;
+                const xOffset = (paneOffsets[i] || 0) * 0.15;
+                const x = 10 + (targetSideIdx * stepX) + xOffset;
 
-              return (
-                <g key={i}>
-                  <rect
-                    x={x}
-                    y={y}
-                    width={panelW}
-                    height={trackHeight + 5}
-                    fill={d.color}
-                    stroke={isFixed ? "rgba(239, 68, 68, 0.4)" : "rgba(255,255,255,0.4)"}
-                    strokeWidth={isFixed ? 1 : 0.5}
-                    rx={1}
-                    className="transition-all duration-200"
-                  />
-                  <text
-                    x={x + panelW / 2}
-                    y={y + 6}
-                    textAnchor="middle"
-                    fill={isFixed ? "#ef4444" : "#ffffff"}
-                    fontSize={7}
-                    fontWeight="bold"
-                  >
-                    S{isInsideView ? i + 1 : paneWidths.length - i} {isFixed ? '🔒' : ''}
-                  </text>
-                </g>
-              );
-            })}
+                const isFixed = conf ? conf.type === 'fixed' : false;
+                const isOverlay = conf?.placement === 'top_overlay';
+                const isMesh = conf?.glass && (conf.glass.toUpperCase().includes('MESH') || conf.glass.toUpperCase().includes('SCREEN'));
+
+                return (
+                  <g key={i}>
+                    <rect
+                      x={x}
+                      y={y}
+                      width={panelW}
+                      height={trackHeight + 5}
+                      fill={isOverlay ? '#581c87' : d.color}
+                      stroke={isOverlay ? '#c084fc' : (isFixed ? "rgba(239, 68, 68, 0.4)" : "rgba(255,255,255,0.4)")}
+                      strokeWidth={isOverlay ? 1 : (isFixed ? 1 : 0.5)}
+                      rx={1}
+                      className="transition-all duration-200"
+                    />
+                    <text
+                      x={x + panelW / 2}
+                      y={y + 6}
+                      textAnchor="middle"
+                      fill={isOverlay ? '#f3e8ff' : (isFixed ? "#ef4444" : "#ffffff")}
+                      fontSize={6.5}
+                      fontWeight="bold"
+                    >
+                      S{isInsideView ? i + 1 : renderConfigs.length - i} {isMesh ? '🦟' : (isOverlay ? '📑' : '')} {isFixed ? '🔒' : ''}
+                    </text>
+                  </g>
+                );
+              });
+            })()}
           </svg>
         </div>
       </div>
@@ -4092,105 +4505,141 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           strokeWidth="2"
         />
 
-        {/* 2. Shutters / Glass Panes */}
-        {paneWidths.map((pw, i) => {
-          const paneW = pw * scale;
-          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
-          const cx = paneX + paneW / 2;
-          const cy = elevY + elevH / 2;
+        {/* 2. Shutters / Glass Panes (Ordered: side panels first, overlay panels on top) */}
+        {(() => {
+          const configs = d.panelConfigs || [];
+          const sideConfigs = configs.filter(c => c.placement !== 'top_overlay');
+          const effectiveSideConfigs = sideConfigs.length > 0 ? sideConfigs : configs;
 
-          const isLeading = i === 0 || i === paneWidths.length - 1;
+          const panelLayout = new Map<number, { paneX: number; paneW: number }>();
+          let runningX = elevX;
+          effectiveSideConfigs.forEach(conf => {
+            const idx = configs.indexOf(conf);
+            const pw = (idx >= 0 && paneWidths[idx]) ? paneWidths[idx] : Math.floor(d.width / effectiveSideConfigs.length);
+            const paneW = pw * scale;
+            panelLayout.set(conf.id, { paneX: runningX, paneW });
+            runningX += paneW;
+          });
 
-          return (
-            <g key={i}>
-              {/* Glass panel */}
-              <rect
-                x={paneX + 1.5}
-                y={elevY + 1.5}
-                width={Math.max(2, paneW - 3)}
-                height={Math.max(2, elevH - 3)}
-                fill="#cffafe"
-                fillOpacity="0.55"
-                stroke="#0284c7"
-                strokeWidth="1.2"
-              />
+          configs.forEach(conf => {
+            if (conf.placement === 'top_overlay' && !panelLayout.has(conf.id)) {
+              const targetId = conf.overlayTargetPanelId || effectiveSideConfigs[0]?.id || 1;
+              const target = panelLayout.get(targetId) || { paneX: elevX, paneW: (paneWidths[0] || 100) * scale };
+              const idx = configs.indexOf(conf);
+              const pw = (idx >= 0 && paneWidths[idx]) ? paneWidths[idx] * scale : target.paneW;
+              panelLayout.set(conf.id, { paneX: target.paneX, paneW: pw });
+            }
+          });
 
-              {/* Inner sash frame line */}
-              <rect
-                x={paneX + 4.5}
-                y={elevY + 4.5}
-                width={Math.max(2, paneW - 9)}
-                height={Math.max(2, elevH - 9)}
-                fill="none"
-                stroke="#38bdf8"
-                strokeWidth="0.5"
-              />
+          const baseWithIdx = configs.map((conf, i) => ({ conf, i })).filter(item => item.conf.placement !== 'top_overlay');
+          const overWithIdx = configs.map((conf, i) => ({ conf, i })).filter(item => item.conf.placement === 'top_overlay');
+          const ordered = configs.length > 0 ? [...baseWithIdx, ...overWithIdx] : paneWidths.map((_, i) => ({ conf: undefined as any, i }));
 
-              {/* Top guide / roller block */}
-              <rect
-                x={cx - 6}
-                y={elevY - 3}
-                width="12"
-                height="3.5"
-                fill="#334155"
-                rx="1"
-              />
+          return ordered.map(({ conf, i }) => {
+            const isOverlay = conf?.placement === 'top_overlay';
+            const isMesh = conf?.glass && (conf.glass.toUpperCase().includes('MESH') || conf.glass.toUpperCase().includes('SCREEN'));
+            const layout = conf && panelLayout.get(conf.id) ? panelLayout.get(conf.id)! : {
+              paneX: elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale,
+              paneW: (paneWidths[i] || 100) * scale
+            };
+            const paneW = layout.paneW;
+            const paneX = layout.paneX;
+            const cx = paneX + paneW / 2;
+            const cy = elevY + elevH / 2 + (isOverlay ? 16 : (overWithIdx.length > 0 ? -14 : 0));
 
-              {/* Bottom guide / roller block */}
-              <rect
-                x={cx - 6}
-                y={elevY + elevH - 0.5}
-                width="12"
-                height="3.5"
-                fill="#334155"
-                rx="1"
-              />
+            const isLeading = i === 0 || i === paneWidths.length - 1;
 
-              {/* Center Shutter circle with panel index: 1, 2... */}
-              <circle
-                cx={cx}
-                cy={cy - 4}
-                r="9"
-                fill="#ffffff"
-                stroke="#0284c7"
-                strokeWidth="1.2"
-              />
-              <text
-                x={cx}
-                y={cy - 0.8}
-                textAnchor="middle"
-                fontSize="9"
-                fontWeight="bold"
-                fill="#0369a1"
-              >
-                {i + 1}
-              </text>
-
-              {/* Sliding motion arrow below circle */}
-              <line
-                x1={cx - 10}
-                y1={cy + 13}
-                x2={cx + 10}
-                y2={cy + 13}
-                stroke="#0284c7"
-                strokeWidth="1.4"
-                markerEnd="url(#cad-slide-arrow)"
-              />
-
-              {/* Vertical handle on leading panel */}
-              {isLeading && (
+            return (
+              <g key={conf ? conf.id : i}>
+                {/* Glass / Mesh panel */}
                 <rect
-                  x={i === 0 ? paneX + paneW - 7 : paneX + 4}
-                  y={cy - 16}
-                  width="3"
-                  height="32"
-                  rx="1.5"
-                  fill="#1e293b"
+                  x={paneX + 1.5}
+                  y={elevY + 1.5}
+                  width={Math.max(2, paneW - 3)}
+                  height={Math.max(2, elevH - 3)}
+                  fill={isOverlay ? (isMesh ? '#ede9fe' : '#e0f2fe') : '#cffafe'}
+                  fillOpacity={isOverlay ? '0.75' : '0.55'}
+                  stroke={isOverlay ? '#7c3aed' : '#0284c7'}
+                  strokeWidth={isOverlay ? '1.5' : '1.2'}
                 />
-              )}
-            </g>
-          );
-        })}
+
+                {/* Inner sash frame line */}
+                <rect
+                  x={paneX + 4.5}
+                  y={elevY + 4.5}
+                  width={Math.max(2, paneW - 9)}
+                  height={Math.max(2, elevH - 9)}
+                  fill="none"
+                  stroke={isOverlay ? '#a855f7' : '#38bdf8'}
+                  strokeWidth="0.5"
+                />
+
+                {/* Top guide / roller block */}
+                <rect
+                  x={cx - 6}
+                  y={elevY - 3}
+                  width="12"
+                  height="3.5"
+                  fill="#334155"
+                  rx="1"
+                />
+
+                {/* Bottom guide / roller block */}
+                <rect
+                  x={cx - 6}
+                  y={elevY + elevH - 0.5}
+                  width="12"
+                  height="3.5"
+                  fill="#334155"
+                  rx="1"
+                />
+
+                {/* Shutter number badge in circle */}
+                <circle
+                  cx={cx}
+                  cy={cy - 4}
+                  r="9"
+                  fill={isOverlay ? '#7c3aed' : '#ffffff'}
+                  stroke={isOverlay ? '#6d28d9' : '#0284c7'}
+                  strokeWidth="1.2"
+                />
+                <text
+                  x={cx}
+                  y={cy - 0.8}
+                  textAnchor="middle"
+                  fontSize="8"
+                  fontWeight="bold"
+                  fill={isOverlay ? '#ffffff' : '#0369a1'}
+                >
+                  {isOverlay ? `S${i + 1}` : i + 1}
+                </text>
+
+                {/* Sliding motion arrow below circle */}
+                <line
+                  x1={cx - 10}
+                  y1={cy + 13}
+                  x2={cx + 10}
+                  y2={cy + 13}
+                  stroke={isOverlay ? '#7c3aed' : '#0284c7'}
+                  strokeWidth="1.4"
+                  markerEnd="url(#cad-slide-arrow)"
+                />
+
+                {/* Vertical handle on leading panel */}
+                {isLeading && (
+                  <rect
+                    x={i === 0 ? paneX + paneW - 7 : paneX + 4}
+                    y={cy - 16}
+                    width="3"
+                    height="32"
+                    rx="1.5"
+                    fill="#1e293b"
+                  />
+                )}
+              </g>
+            );
+          });
+        })()}
 
         {/* 3. Height Dimension Line (Left) */}
         <line x1={elevX - 4} y1={elevY} x2={dimX - 4} y2={elevY} stroke="#94a3b8" strokeWidth="0.8" />
@@ -4211,29 +4660,39 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         </text>
 
         {/* 4. Individual Panel Width Dimensions (Below Elevation) */}
-        {paneWidths.map((pw, i) => {
-          const paneW = pw * scale;
-          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
-          const cx = paneX + paneW / 2;
+        {(() => {
+          const configs = d.panelConfigs || [];
+          const sideConfigs = configs.filter(c => c.placement !== 'top_overlay');
+          const effectiveSideConfigs = sideConfigs.length > 0 ? sideConfigs : configs;
 
-          return (
-            <g key={i}>
-              <line x1={paneX} y1={paneDimY - 4} x2={paneX} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
-              <line x1={paneX + paneW} y1={paneDimY - 4} x2={paneX + paneW} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
-              <line x1={paneX} y1={paneDimY} x2={paneX + paneW} y2={paneDimY} stroke="#64748b" strokeWidth="0.8" />
-              <text
-                x={cx}
-                y={paneDimY - 4}
-                textAnchor="middle"
-                fontSize="8.5"
-                fontWeight="bold"
-                fill="#334155"
-              >
-                {Math.round(pw)}
-              </text>
-            </g>
-          );
-        })}
+          let runningDimX = elevX;
+          return effectiveSideConfigs.map((sideConf, idx) => {
+            const confIdx = configs.indexOf(sideConf);
+            const pw = (confIdx >= 0 && paneWidths[confIdx]) ? paneWidths[confIdx] : (paneWidths[idx] || Math.floor(d.width / effectiveSideConfigs.length));
+            const paneW = pw * scale;
+            const paneX = runningDimX;
+            runningDimX += paneW;
+            const cx = paneX + paneW / 2;
+
+            return (
+              <g key={sideConf.id || idx}>
+                <line x1={paneX} y1={paneDimY - 4} x2={paneX} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
+                <line x1={paneX + paneW} y1={paneDimY - 4} x2={paneX + paneW} y2={paneDimY + 4} stroke="#64748b" strokeWidth="0.8" />
+                <line x1={paneX} y1={paneDimY} x2={paneX + paneW} y2={paneDimY} stroke="#64748b" strokeWidth="0.8" />
+                <text
+                  x={cx}
+                  y={paneDimY - 4}
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="bold"
+                  fill="#334155"
+                >
+                  {Math.round(pw)}
+                </text>
+              </g>
+            );
+          });
+        })()}
 
         {/* 5. Total Width Dimension (Below Panel Dims) */}
         <line x1={elevX} y1={paneDimY + 4} x2={elevX} y2={totalDimY + 4} stroke="#94a3b8" strokeWidth="0.8" />
@@ -4264,24 +4723,48 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
             strokeWidth="0.8"
           />
         ))}
-        {paneWidths.map((pw, i) => {
-          const paneW = pw * scale;
-          const paneX = elevX + paneWidths.slice(0, i).reduce((a, b) => a + b, 0) * scale;
-          const trackIdx = i % (d.tracks || 2);
-          const sashBarY = trackStartY + trackIdx * 5 - 1.5;
+        {(() => {
+          const configs = d.panelConfigs || [];
+          const sideConfigs = configs.filter(c => c.placement !== 'top_overlay');
+          const effectiveSideConfigs = sideConfigs.length > 0 ? sideConfigs : configs;
 
-          return (
-            <rect
-              key={i}
-              x={paneX}
-              y={sashBarY}
-              width={paneW}
-              height="3"
-              fill="#0284c7"
-              rx="0.5"
-            />
-          );
-        })}
+          return (configs.length > 0 ? configs : paneWidths.map((_, i) => ({ id: i + 1, track: i % (d.tracks || 2) + 1, placement: 'side' as const }))).map((conf: any, i) => {
+            const trackNum = conf.track || (i % (d.tracks || 2) + 1);
+            const trackIdx = Math.min(trackNum - 1, (d.tracks || 2) - 1);
+            const sashBarY = trackStartY + trackIdx * 5 - 1.5;
+
+            const isOverlay = conf.placement === 'top_overlay';
+            let targetSideIdx = 0;
+            if (isOverlay) {
+              const targetId = conf.overlayTargetPanelId || effectiveSideConfigs[0]?.id || 1;
+              const fIdx = effectiveSideConfigs.findIndex((p: any) => p.id === targetId);
+              targetSideIdx = fIdx >= 0 ? fIdx : 0;
+            } else {
+              const fIdx = effectiveSideConfigs.findIndex((p: any) => p.id === conf.id);
+              targetSideIdx = fIdx >= 0 ? fIdx : i;
+            }
+
+            const pw = (paneWidths[i] || Math.floor(d.width / effectiveSideConfigs.length));
+            const paneW = pw * scale;
+            const sideOffsets = effectiveSideConfigs.slice(0, targetSideIdx).reduce((acc: number, sc: any) => {
+              const idx = configs.indexOf(sc);
+              return acc + ((paneWidths[idx] || Math.floor(d.width / effectiveSideConfigs.length)) * scale);
+            }, 0);
+            const paneX = elevX + sideOffsets;
+
+            return (
+              <rect
+                key={conf.id || i}
+                x={paneX}
+                y={sashBarY}
+                width={paneW}
+                height="3"
+                fill={isOverlay ? '#7c3aed' : '#0284c7'}
+                rx="0.5"
+              />
+            );
+          });
+        })()}
       </svg>
     );
   };
@@ -6921,6 +7404,20 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 <FileText className="w-3.5 h-3.5" />
                 <span>📑 All-In-One Project Report</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSubTab('quotation');
+                  setViewingProjectReport(false);
+                }}
+                className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${(activeSubTab === 'quotation' && !viewingProjectReport)
+                  ? 'bg-purple-600/20 text-purple-300 border border-purple-500/50 shadow-sm'
+                  : 'bg-purple-950/30 text-purple-400/80 hover:text-purple-200 border border-purple-900/40'
+                  }`}
+              >
+                <Receipt className="w-3.5 h-3.5 text-purple-400" />
+                <span>💰 Quotation Maker</span>
+              </button>
             </div>
 
             <div className="flex flex-1 max-w-md items-center gap-2">
@@ -6941,7 +7438,54 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           </div>
 
           {/* MAIN VIEW BODY SWITCHER */}
-          {(activeSubTab === 'report' || viewingProjectReport) ? (
+          {activeSubTab === 'quotation' && !viewingProjectReport ? (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/80 p-4 border border-slate-900 rounded-2xl no-print shadow-md">
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>🖼️</span> Select Design for Quotation:
+                  </span>
+                  <select
+                    value={editingDesign?.id || (designs.find(d => (d.projectId || defaultProjId) === selectedProjectId) || designs[0])?.id}
+                    onChange={(e) => {
+                      const sel = designs.find(d => d.id === e.target.value);
+                      if (sel) setEditingDesign(sel);
+                    }}
+                    className="bg-slate-900 border border-slate-750 text-white rounded-xl px-3 py-1.5 text-xs font-medium focus:outline-none focus:border-indigo-500"
+                  >
+                    {designs.filter(d => (d.projectId || defaultProjId) === selectedProjectId).map(d => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.width} × {d.height} mm • {d.series})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubTab('project')}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5 rotate-180" />
+                    <span>Back to Designs</span>
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const targetDesign = editingDesign || designs.find(d => (d.projectId || defaultProjId) === selectedProjectId) || designs[0];
+                if (!targetDesign) return <div className="p-8 text-center text-slate-500">No designs created yet in this project.</div>;
+                return (
+                  <QuotationMaker
+                    design={targetDesign}
+                    fabricatorSystem={selectedFabricatorSystem}
+                    report={getCompiledReport(targetDesign)}
+                  />
+                );
+              })()}
+            </div>
+          ) : (activeSubTab === 'report' || viewingProjectReport) ? (
             /* ALL-IN-ONE PROJECT MASTER REPORT VIEW */
             <div className="space-y-6">
               {/* Top Navigation & Project Switcher Breadcrumb */}
@@ -7833,6 +8377,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 >
                   <FileText className="w-5 h-5" />
                 </button>
+                <button
+                  onClick={() => setActiveEditorTab('quotation')}
+                  title="Quotation Maker"
+                  className={`p-3 rounded-xl transition-all cursor-pointer ${activeEditorTab === 'quotation' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                >
+                  <Receipt className="w-5 h-5" />
+                </button>
               </div>
 
               {/* Drawer Content */}
@@ -8091,52 +8643,190 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         </div>
                       </div>
 
-                      {/* Manual Widths Inputs */}
+                      {/* Manual Widths Inputs & Custom Track & Panel Action Bar */}
                       {editingDesign.paneWidthMode === 'manual' && (
-                        <div className="space-y-2.5 bg-slate-900/20 p-3 border border-slate-900 rounded-2xl">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Manual Pane Widths</span>
-                          <div className="space-y-2">
-                            {getPaneWidths(editingDesign).map((w, i) => (
-                              <div key={i} className="flex items-center justify-between gap-3 text-xs">
-                                <span className="font-semibold text-slate-400">Pane S{i + 1}</span>
-                                <div className="flex items-center gap-1.5 w-2/3">
-                                  <input
-                                    type="number"
-                                    min="100"
-                                    value={w}
-                                    onChange={(e) => {
-                                      const newVal = parseInt(e.target.value) || 100;
-                                      const currentWidths = [...getPaneWidths(editingDesign)];
-                                      const oldVal = currentWidths[i];
-                                      const diff = newVal - oldVal;
-
-                                      const otherPanesTotal = currentWidths.reduce((acc, val, idx) => idx !== i ? acc + val : acc, 0);
-
-                                      let updatedWidths = currentWidths.map((val, idx) => {
-                                        if (idx === i) return newVal;
-                                        if (otherPanesTotal === 0) return val;
-                                        const factor = val / otherPanesTotal;
-                                        return Math.max(100, Math.round(val - diff * factor));
-                                      });
-
-                                      // Correct rounding errors to make sure total equals editingDesign.width
-                                      const sum = updatedWidths.reduce((a, b) => a + b, 0);
-                                      const correction = editingDesign.width - sum;
-                                      const adjIdx = updatedWidths.findIndex((_, idx) => idx !== i);
-                                      if (adjIdx !== -1) {
-                                        updatedWidths[adjIdx] = Math.max(100, updatedWidths[adjIdx] + correction);
-                                      }
-
-                                      updateProperty('customPaneWidths', updatedWidths);
-                                    }}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-right text-white focus:outline-none focus:border-indigo-500 font-mono"
-                                  />
-                                  <span className="text-[10px] text-slate-500 font-mono w-12 text-right">
-                                    {((w / editingDesign.width) * 100).toFixed(1)}%
-                                  </span>
+                        <div className="space-y-3">
+                          {/* Dedicated Manual Customs Action Box */}
+                          <div className="p-3.5 bg-gradient-to-r from-indigo-950/70 via-slate-900/90 to-purple-950/60 border border-indigo-500/40 rounded-2xl space-y-2.5 shadow-md">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-base">🪜</span>
+                                <div>
+                                  <h4 className="text-xs font-bold text-white leading-tight">Manual Custom Tracks &amp; Panels</h4>
+                                  <span className="text-[9px] text-indigo-300 font-medium">Add custom tracks, sashes, or mosquito screens</span>
                                 </div>
                               </div>
-                            ))}
+                              <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-indigo-900/60 text-indigo-300 border border-indigo-700/60 font-bold">
+                                {editingDesign.tracks} Tracks • {editingDesign.panelConfigs?.length || getPaneWidths(editingDesign).length} Panels
+                              </span>
+                            </div>
+
+                            <p className="text-[10.5px] text-slate-400 leading-snug">
+                              Easily add one more track &amp; panel to create 3+ track windows (e.g. 2 glass panels + 1 mosquito mesh on top). Choose whether new panels sit on the side or layered on top.
+                            </p>
+
+                            {/* Placement Mode Selector for New Panels */}
+                            <div className="p-2.5 bg-slate-950/80 rounded-xl border border-indigo-500/30 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <label className="text-[9.5px] font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                                  <span>Placement For New Panels:</span>
+                                </label>
+                                <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
+                                  <button
+                                    type="button"
+                                    onClick={() => setNewPanelPlacementMode('side')}
+                                    className={`px-2.5 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${
+                                      newPanelPlacementMode === 'side' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                    }`}
+                                    title="Place new panel side-by-side dividing the window width"
+                                  >
+                                    ↔️ On Side
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setNewPanelPlacementMode('top_overlay')}
+                                    className={`px-2.5 py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${
+                                      newPanelPlacementMode === 'top_overlay' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                    }`}
+                                    title="Layer new panel on top of current panel (e.g. mosquito mesh over glass)"
+                                  >
+                                    📑 On Top of Panel
+                                  </button>
+                                </div>
+                              </div>
+
+                              {newPanelPlacementMode === 'top_overlay' && (
+                                <div className="flex items-center justify-between pt-1 border-t border-slate-850 text-[10px]">
+                                  <span className="text-slate-400">Layer on top of:</span>
+                                  <select
+                                    value={newPanelOverlayTargetId}
+                                    onChange={(e) => setNewPanelOverlayTargetId(parseInt(e.target.value))}
+                                    className="bg-slate-900 border border-purple-700/60 text-purple-200 text-[10px] font-semibold rounded px-2 py-0.5 focus:outline-none"
+                                  >
+                                    {(editingDesign.panelConfigs || []).map(p => (
+                                      <option key={p.id} value={p.id}>
+                                        Panel S{p.id} (Track {p.track}{p.glass ? ` • ${p.glass.slice(0, 14)}` : ''})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 pt-1">
+                              {/* Requested Button: Add One More Track & Panel */}
+                              <button
+                                type="button"
+                                onClick={() => handleAddOneTrackAndPanel(undefined, newPanelPlacementMode, newPanelOverlayTargetId)}
+                                className="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-lg shadow-indigo-600/30 border border-indigo-400/40"
+                                title="Add 1 more track and 1 new panel sash"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>+ Add Track &amp; Panel</span>
+                              </button>
+
+                              {/* Secondary Action: Add Panel Only on Existing Tracks */}
+                              <button
+                                type="button"
+                                onClick={() => handleAddPanelOnly(undefined, newPanelPlacementMode, newPanelOverlayTargetId)}
+                                className="py-2.5 px-3 bg-slate-800 hover:bg-slate-750 active:scale-[0.98] text-slate-200 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 border border-slate-700 hover:border-slate-600"
+                                title="Add another panel on current tracks"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>+ Add Panel Only</span>
+                              </button>
+                            </div>
+
+                            {/* Quick Add Mosquito Mesh on New Track (On Top vs On Side) */}
+                            <div className="flex items-center justify-between pt-1.5 border-t border-slate-800/80 text-[10px] gap-2">
+                              <span className="text-slate-400 shrink-0">Quick presets:</span>
+                              <div className="flex items-center gap-1.5 overflow-x-auto">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddOneTrackAndPanel('SS 304 FLY MESH', 'top_overlay', 1)}
+                                  className="px-2 py-1 bg-purple-950/80 hover:bg-purple-900 text-purple-200 border border-purple-700/60 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1 text-[9.5px] whitespace-nowrap shadow-sm"
+                                  title="Add mosquito mesh on top of Panel S1 on Track 3"
+                                >
+                                  <span>🦟 + Mesh (On Top of S1)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddOneTrackAndPanel('SS 304 FLY MESH', 'side')}
+                                  className="px-2 py-1 bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700/60 rounded-lg font-semibold transition-all cursor-pointer flex items-center gap-1 text-[9.5px] whitespace-nowrap"
+                                  title="Add mosquito mesh on the side as adjacent column"
+                                >
+                                  <span>↔️ + Mesh (On Side)</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Pane Widths Inputs with Manual Toggle Button */}
+                          <div className="space-y-3 bg-slate-900/20 p-3.5 border border-slate-900 rounded-2xl">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">Manual Pane Widths (mm)</span>
+                              <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
+                                Total: <strong className="text-white">{getPaneWidths(editingDesign).reduce((a, b) => a + b, 0)} mm</strong>
+                              </span>
+                            </div>
+
+                            {/* Manual Toggle Button for Sizing Behavior */}
+                            <div className="space-y-1.5 p-2.5 bg-slate-950/80 rounded-xl border border-slate-850">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                                Pane Size Adjustment Behavior
+                              </label>
+                              <div className="grid grid-cols-2 rounded-lg bg-slate-900 p-0.5 border border-slate-800 gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsAutoBalancePanes(false)}
+                                  className={`py-1.5 px-2 text-[10px] font-bold rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                    !isAutoBalancePanes
+                                      ? 'bg-indigo-600 text-white shadow-sm'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                  title="Each panel size is independent. Editing one panel does not alter other panels."
+                                >
+                                  <span>🔓 Independent Sizes</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsAutoBalancePanes(true)}
+                                  className={`py-1.5 px-2 text-[10px] font-bold rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                    isAutoBalancePanes
+                                      ? 'bg-indigo-600 text-white shadow-sm'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                  title="Editing one panel auto-adjusts other panels to maintain fixed total frame width."
+                                >
+                                  <span>🔒 Auto-Balance Total</span>
+                                </button>
+                              </div>
+                              <p className="text-[9.5px] text-slate-400 leading-tight">
+                                {!isAutoBalancePanes
+                                  ? '✨ Independent mode: Enter custom sizes for each panel freely. Other panels stay untouched and total frame size updates.'
+                                  : '🔗 Auto-balance mode: Changing one panel size automatically recalculates other panels to keep overall width constant.'}
+                              </p>
+                            </div>
+
+                            <div className="space-y-2">
+                              {getPaneWidths(editingDesign).map((w, i) => (
+                                <div key={i} className="flex items-center justify-between gap-3 text-xs">
+                                  <span className="font-semibold text-slate-400">Pane S{i + 1}</span>
+                                  <div className="flex items-center gap-1.5 w-2/3">
+                                    <input
+                                      type="number"
+                                      min="50"
+                                      value={w}
+                                      onChange={(e) => handleUpdatePaneWidth(i, parseInt(e.target.value) || 50)}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-right text-white focus:outline-none focus:border-indigo-500 font-mono"
+                                    />
+                                    <span className="text-[10px] text-slate-500 font-mono w-12 text-right">
+                                      {((w / Math.max(1, editingDesign.width)) * 100).toFixed(1)}%
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       )}
@@ -8145,10 +8835,27 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         {(editingDesign.panelConfigs || []).map((panel) => (
                           <div key={panel.id} className="p-3.5 bg-slate-900/60 border border-slate-850 rounded-2xl space-y-3">
                             <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold text-indigo-400">Panel S{panel.id}</span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-indigo-400">Panel S{panel.id}</span>
+                                {panel.placement === 'top_overlay' ? (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-600/50 font-semibold flex items-center gap-0.5">
+                                    📑 On Top of S{panel.overlayTargetPanelId || 1}
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-700/40 font-semibold flex items-center gap-0.5">
+                                    ↔️ On Side
+                                  </span>
+                                )}
+                                {panel.glass && (panel.glass.toUpperCase().includes('MESH') || panel.glass.toUpperCase().includes('NET') || panel.glass.toUpperCase().includes('SCREEN')) && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-semibold flex items-center gap-0.5">
+                                    🦟 Mesh
+                                  </span>
+                                )}
+                              </div>
 
-                              {/* Fixed / Move Toggle */}
-                              <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-850">
+                              <div className="flex items-center gap-2">
+                                {/* Fixed / Move Toggle */}
+                                <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-850">
                                 <button
                                   onClick={() => {
                                     const updated = (editingDesign.panelConfigs || []).map(p =>
@@ -8174,27 +8881,129 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                   <Unlock className="w-2.5 h-2.5" /> Sliding
                                 </button>
                               </div>
+
+                              {(editingDesign.panelConfigs || []).length > 1 && (
+                                <button
+                                  type="button"
+                                  title="Remove this panel"
+                                  onClick={() => handleDeletePanel(panel.id)}
+                                  className="p-1 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              </div>
                             </div>
 
-                            {/* Details: Track number & Slide direction */}
-                            <div className="grid grid-cols-2 gap-3 text-xs">
+                            {/* Panel Placement Toggle (On Side vs On Top of Current Panel) */}
+                            <div className="p-2.5 bg-slate-950/80 rounded-xl border border-slate-850 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                                  Panel Placement &amp; Layering
+                                </span>
+                                {panel.placement === 'top_overlay' ? (
+                                  <span className="text-[9px] font-semibold text-purple-300 bg-purple-950/80 border border-purple-800/60 px-1.5 py-0.5 rounded">
+                                    📑 On Top of S{panel.overlayTargetPanelId || 1}
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] font-semibold text-indigo-300 bg-indigo-950/80 border border-indigo-800/60 px-1.5 py-0.5 rounded">
+                                    ↔️ On Side (Adjacent)
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-2 rounded-lg bg-slate-900 p-0.5 border border-slate-800 gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePanelPlacement(panel.id, 'side')}
+                                  className={`py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${
+                                    panel.placement !== 'top_overlay' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                  }`}
+                                  title="Position panel side-by-side with other panels"
+                                >
+                                  ↔️ On Side
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdatePanelPlacement(panel.id, 'top_overlay')}
+                                  className={`py-1 text-[9px] font-bold uppercase rounded-md transition-all cursor-pointer ${
+                                    panel.placement === 'top_overlay' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                                  }`}
+                                  title="Layer panel directly on top of another panel on its track"
+                                >
+                                  📑 On Top of Current Panel
+                                </button>
+                              </div>
+
+                              {panel.placement === 'top_overlay' && (
+                                <div className="flex items-center justify-between pt-1 text-[10px]">
+                                  <span className="text-slate-400">Position over:</span>
+                                  <select
+                                    value={panel.overlayTargetPanelId || 1}
+                                    onChange={(e) => handleUpdateOverlayTarget(panel.id, parseInt(e.target.value))}
+                                    className="bg-slate-900 border border-purple-800/60 text-purple-200 text-[10px] font-semibold rounded px-2 py-0.5 focus:outline-none"
+                                  >
+                                    {(editingDesign.panelConfigs || [])
+                                      .filter(p => p.id !== panel.id)
+                                      .map(p => (
+                                        <option key={p.id} value={p.id}>
+                                          Panel S{p.id} (Track {p.track}{p.glass ? ` • ${p.glass.slice(0, 12)}` : ''})
+                                        </option>
+                                      ))}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Details: Track number, Width & Slide direction */}
+                            <div className="grid grid-cols-3 gap-2.5 text-xs">
                               {/* Track Selector */}
                               <div className="space-y-1">
                                 <label className="text-[9px] font-bold text-slate-500 uppercase">Track</label>
                                 <select
                                   value={panel.track}
                                   onChange={(e) => {
-                                    const updated = (editingDesign.panelConfigs || []).map(p =>
-                                      p.id === panel.id ? { ...p, track: parseInt(e.target.value) } : p
-                                    );
-                                    updateProperty('panelConfigs', updated);
+                                    const val = e.target.value;
+                                    if (val === 'new') {
+                                      const newTrackNum = editingDesign.tracks + 1;
+                                      const updated = (editingDesign.panelConfigs || []).map(p =>
+                                        p.id === panel.id ? { ...p, track: newTrackNum } : p
+                                      );
+                                      updateProperties({
+                                        tracks: newTrackNum,
+                                        panelConfigs: updated
+                                      });
+                                    } else {
+                                      const updated = (editingDesign.panelConfigs || []).map(p =>
+                                        p.id === panel.id ? { ...p, track: parseInt(val) } : p
+                                      );
+                                      updateProperty('panelConfigs', updated);
+                                    }
                                   }}
                                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none"
                                 >
                                   {Array.from({ length: editingDesign.tracks }).map((_, i) => (
                                     <option key={i + 1} value={i + 1}>Track {i + 1}</option>
                                   ))}
+                                  <option value="new">+ Move to New Track ({editingDesign.tracks + 1})</option>
                                 </select>
+                              </div>
+
+                              {/* Custom Width Input per Panel */}
+                              <div className="space-y-1">
+                                <label className="text-[9px] font-bold text-slate-500 uppercase">Width (mm)</label>
+                                <input
+                                  type="number"
+                                  min="50"
+                                  value={getPaneWidths(editingDesign)[(editingDesign.panelConfigs || []).indexOf(panel)] || Math.round(editingDesign.width / Math.max(1, (editingDesign.panelConfigs?.length || 1)))}
+                                  onChange={(e) => {
+                                    const idx = (editingDesign.panelConfigs || []).indexOf(panel);
+                                    if (idx !== -1) {
+                                      handleUpdatePaneWidth(idx, parseInt(e.target.value) || 50);
+                                    }
+                                  }}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-indigo-500 font-mono text-right"
+                                />
                               </div>
 
                               {/* Direction Selector (Only if movable) */}
@@ -8330,6 +9139,54 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                             The sashes sizes are fed automatically into the optimizer canvas on the right. You can customize pieces, stock sizes, and margins directly there.
                           </p>
                         </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB: QUOTATION MAKER CONFIG & QUICK ACTIONS */}
+                  {activeEditorTab === 'quotation' && (
+                    <div className="space-y-5">
+                      <div>
+                        <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                          <Receipt className="w-4 h-4 text-indigo-400" /> Quotation Maker &amp; Pricing
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Hardware rates, profile square footage, custom logo &amp; PDF quotation.
+                        </p>
+                      </div>
+
+                      <div className="p-3 bg-gradient-to-r from-purple-950/50 via-slate-900 to-indigo-950/50 border border-purple-500/30 rounded-2xl space-y-2">
+                        <span className="text-[10.5px] font-bold text-white flex items-center gap-1.5">
+                          <span>💰</span> Full Quotation Studio Active
+                        </span>
+                        <p className="text-[10.5px] text-slate-400 leading-relaxed">
+                          The main view is displaying the interactive quotation builder. You can edit customer info, rates per piece or per sq.ft, toggle GST, and upload photos.
+                        </p>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider block">
+                          Quotation Quick Tools
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const btn = document.querySelector('.btn-print') as HTMLButtonElement;
+                            if (btn) btn.click();
+                          }}
+                          className="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/25 transition"
+                        >
+                          <Printer className="w-4 h-4" /> Save &amp; Export PDF (New Window)
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveEditorTab('reports')}
+                          className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-slate-300 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-indigo-400" /> View Hardware &amp; Tools Checklist
+                        </button>
                       </div>
                     </div>
                   )}
@@ -8667,6 +9524,36 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       {/* PER-PANEL SELECTION MODE */}
                       {glassTabMode === 'panel' && (
                         <div className="space-y-4 max-h-[380px] overflow-y-auto pr-1">
+                          <div className="p-3 bg-gradient-to-r from-purple-950/50 via-slate-900 to-indigo-950/50 border border-purple-500/30 rounded-2xl space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                                <span>🦟🥛</span> Custom Panels &amp; Mesh Allocation
+                              </span>
+                              <span className="text-[10px] font-mono text-purple-300 bg-purple-950/80 px-2 py-0.5 rounded border border-purple-700/50">
+                                {editingDesign.tracks} Tracks • {editingDesign.panelConfigs?.length || 0} Panels
+                              </span>
+                            </div>
+                            <p className="text-[10.5px] text-slate-400">
+                              Create custom windows with 3+ tracks (e.g. 2 glass panels + 1 mosquito mesh).
+                            </p>
+                            <div className="grid grid-cols-2 gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleAddOneTrackAndPanel()}
+                                className="py-2 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 shadow"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> + Add Track &amp; Panel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAddOneTrackAndPanel('SS 304 FLY MESH')}
+                                className="py-2 px-2.5 bg-purple-700 hover:bg-purple-600 text-white text-[11px] font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 shadow"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> + Add Mesh on New Track
+                              </button>
+                            </div>
+                          </div>
+
                           <p className="text-[10px] text-slate-400">Specify distinct glass, mesh, color tint, or custom text for each individual panel block.</p>
 
                           {(editingDesign.panelConfigs || []).map((panel) => {
@@ -8677,15 +9564,72 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               <div key={panel.id} className="p-3.5 bg-slate-900/60 border border-slate-850 rounded-2xl space-y-3">
                                 <div className="flex items-center justify-between">
                                   <span className="text-xs font-bold text-indigo-400 flex items-center gap-1.5">
-                                    <span>🖼️</span> Panel S{panel.id} Material
+                                    <span>🖼️ </span> Panel S{panel.id} Material
+                                    {panel.placement === 'top_overlay' ? (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-700/60 font-semibold flex items-center gap-0.5">
+                                        📑 On Top of S{panel.overlayTargetPanelId || 1}
+                                      </span>
+                                    ) : (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-700/40 font-semibold flex items-center gap-0.5">
+                                        ↔️ On Side
+                                      </span>
+                                    )}
+                                    {panel.glass && (panel.glass.toUpperCase().includes('MESH') || panel.glass.toUpperCase().includes('NET') || panel.glass.toUpperCase().includes('SCREEN')) && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-semibold flex items-center gap-0.5">
+                                        🦟 Mesh
+                                      </span>
+                                    )}
                                   </span>
-                                  <span className="text-[10px] px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800 font-mono">
-                                    Track {panel.track} ({panel.type})
-                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800 font-mono">
+                                      Track {panel.track} ({panel.type})
+                                    </span>
+                                    {(editingDesign.panelConfigs || []).length > 1 && (
+                                      <button
+                                        type="button"
+                                        title="Remove this panel"
+                                        onClick={() => handleDeletePanel(panel.id)}
+                                        className="p-1 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
 
                                 {/* Glass / Mesh Preset Quick Dropdown */}
                                 <div className="space-y-1">
+                                  <div className="space-y-1">
+                                    <label className="text-[9px] font-bold text-slate-500 uppercase">Assigned Track</label>
+                                    <select
+                                      value={panel.track}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        if (val === 'new') {
+                                          const newTrackNum = editingDesign.tracks + 1;
+                                          const updated = (editingDesign.panelConfigs || []).map(p =>
+                                            p.id === panel.id ? { ...p, track: newTrackNum } : p
+                                          );
+                                          updateProperties({
+                                            tracks: newTrackNum,
+                                            panelConfigs: updated
+                                          });
+                                        } else {
+                                          const updated = (editingDesign.panelConfigs || []).map(p =>
+                                            p.id === panel.id ? { ...p, track: parseInt(val) } : p
+                                          );
+                                          updateProperty('panelConfigs', updated);
+                                        }
+                                      }}
+                                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                                    >
+                                      {Array.from({ length: editingDesign.tracks }).map((_, i) => (
+                                        <option key={i + 1} value={i + 1}>Track {i + 1}</option>
+                                      ))}
+                                      <option value="new">+ Move to New Track ({editingDesign.tracks + 1})</option>
+                                    </select>
+                                  </div>
+
                                   <label className="text-[9px] font-bold text-slate-500 uppercase">Material Preset</label>
                                   <select
                                     value={currentGlass}
@@ -9240,16 +10184,16 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
               {/* Canvas viewport container */}
               <div
-                className={`w-full rounded-3xl border flex flex-col justify-between overflow-hidden shadow-inner relative transition-colors duration-200 print-reset-container ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
+                className={`w-full rounded-3xl border flex flex-col justify-between overflow-hidden shadow-inner relative transition-colors duration-200 print-reset-container ${activeEditorTab === 'reports' || activeEditorTab === 'quotation' || activeEditorTab === 'glass_opt'
                   ? 'bg-[#090d16] border-slate-900'
                   : activeEditorTab === 'ai_render'
                     ? 'bg-[#020617] border-slate-900'
                     : 'bg-white border-slate-200'
                   }`}
-                style={{ height: isFullScreen || activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' || activeEditorTab === 'ai_render' ? 'calc(100vh - 220px)' : '480px' }}
+                style={{ height: isFullScreen || activeEditorTab === 'reports' || activeEditorTab === 'quotation' || activeEditorTab === 'glass_opt' || activeEditorTab === 'ai_render' ? 'calc(100vh - 220px)' : '480px' }}
               >
                 {/* CAD Grid lines (Only drawn when not viewing reports/AI render) */}
-                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'quotation' && activeEditorTab !== 'glass_opt' && activeEditorTab !== 'ai_render' && (
                   <div
                     className="absolute inset-0 opacity-80 pointer-events-none"
                     style={{
@@ -9559,8 +10503,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   onMouseMove={is3DView && activeEditorTab !== 'ai_render' ? handleMouseMove : undefined}
                   onMouseUp={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
                   onMouseLeave={is3DView && activeEditorTab !== 'ai_render' ? handleMouseUp : undefined}
-                  className={`flex-1 z-10 relative print-reset-scroll ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt'
-                    ? 'overflow-auto bg-slate-900/80 p-8'
+                  className={`flex-1 z-10 relative print-reset-scroll ${activeEditorTab === 'reports' || activeEditorTab === 'glass_opt' || activeEditorTab === 'quotation'
+                    ? 'overflow-y-auto bg-slate-900/80 p-4 sm:p-8'
                     : (!is3DView && activeEditorTab !== 'ai_render')
                       ? 'overflow-hidden'
                       : 'overflow-auto flex items-center justify-center p-6'
@@ -9569,7 +10513,16 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       : ''
                     }`}
                 >
-                  {activeEditorTab === 'reports' ? (
+                  {activeEditorTab === 'quotation' ? (
+                    <div className="w-full min-h-[600px] rounded-2xl">
+                      <QuotationMaker
+                        design={editingDesign}
+                        fabricatorSystem={selectedFabricatorSystem}
+                        report={getCompiledReport(editingDesign)}
+                        onClose={() => setActiveEditorTab('reports')}
+                      />
+                    </div>
+                  ) : activeEditorTab === 'reports' ? (
                     renderReportView(editingDesign)
                   ) : activeEditorTab === 'glass_opt' ? (
                     (() => {
@@ -9688,7 +10641,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </div>
 
                 {/* Bottom slider controls panel (Only visible when not viewing reports) */}
-                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'quotation' && activeEditorTab !== 'glass_opt' && (
                   <div className={`p-4 z-10 border-t backdrop-blur flex flex-col md:flex-row items-center gap-4 justify-between transition-colors duration-250 ${activeEditorTab === 'ai_render'
                     ? 'bg-slate-950/75 border-slate-900/60 text-slate-200'
                     : 'bg-slate-50/75 border-slate-200 text-slate-800'
@@ -9734,7 +10687,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 )}
 
                 {/* Bottom right controls toolbar (Only visible when not viewing reports) */}
-                {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
+                {activeEditorTab !== 'reports' && activeEditorTab !== 'quotation' && activeEditorTab !== 'glass_opt' && (
                   <div className={`absolute bottom-16 right-4 z-10 flex items-center gap-1.5 p-1.5 border rounded-xl shadow-lg no-print transition-colors ${activeEditorTab === 'ai_render'
                     ? 'bg-slate-950/90 border-slate-900'
                     : 'bg-white/95 border-slate-200'
@@ -9913,7 +10866,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </div>
 
               {/* Bottom Track cross section overlay view (Only visible when not viewing reports) */}
-              {activeEditorTab !== 'reports' && activeEditorTab !== 'glass_opt' && (
+              {activeEditorTab !== 'reports' && activeEditorTab !== 'quotation' && activeEditorTab !== 'glass_opt' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 no-print">
                   {renderTrackSection(editingDesign)}
 
