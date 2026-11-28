@@ -4703,7 +4703,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const stock_length = activeStockBarMm;
     const cutting_tolerance = 10.0;
     const saw_kerf = 10.0;
-    const reusable_threshold = 800.0;
+    const reusable_threshold = 400.0;
     const usable_bar_length = stock_length - cutting_tolerance;
 
     const groups: Record<string, { desc: string; code: string; cuts: CutPiece[] }> = {};
@@ -5939,7 +5939,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     <td className="p-2 border-r border-slate-200 text-center font-mono text-slate-600 text-[10px] whitespace-nowrap">
                       {(p.angle || '90° / 90°').replace('90° 90°', '90° / 90°').replace('45° 135°', '45° / 135°')}
                     </td>
-                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">
+                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px] whitespace-nowrap">
                       {isEditingReport ? (
                         <input
                           type="number"
@@ -5956,7 +5956,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         `${p.qty} Pcs`
                       )}
                     </td>
-                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold">{p.pos}</td>
+                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold whitespace-nowrap">{p.pos}</td>
                   </tr>
                 ))}
 
@@ -5991,7 +5991,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       )}
                     </td>
                     <td className="p-2 border-r border-slate-200 text-center text-slate-400 text-[10px]">-</td>
-                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">
+                    <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px] whitespace-nowrap">
                       {isEditingReport ? (
                         <input
                           type="number"
@@ -6008,7 +6008,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         `${h.qty} ${h.unit || 'Pcs'}`
                       )}
                     </td>
-                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold">{h.pos !== '-' ? h.pos : ''}</td>
+                    <td className="p-2 text-center font-mono text-slate-700 text-[10px] font-bold whitespace-nowrap">{h.pos !== '-' ? h.pos : ''}</td>
                   </tr>
                 ))}
 
@@ -6071,8 +6071,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   <tbody>
                     {(report.profiles || []).map((p, idx) => {
                       const standardBarLength = activeStockBarMtr;
-                      const totalLengthMtr = parseFloat(((p.dim * p.qty) / 1000).toFixed(3));
-                      const barsCount = Math.ceil(totalLengthMtr / standardBarLength);
+                      const opt = optimizeProfilesFFD([p], 1)[0];
+                      const barsCount = opt ? opt.total_bars : Math.max(1, Math.ceil(((p.dim * p.qty) / 1000) / standardBarLength));
                       const billingQtyMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
 
                       return (
@@ -6104,25 +6104,34 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <th className="p-2.5 text-right">Offcut length (mm / inch / feet)</th>
                       <th className="p-2.5 text-right">Pieces</th>
                       <th className="p-2.5 text-right">Billing Qty (mm / inch / feet)</th>
+                      <th className="p-2.5 text-center">Classification</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(report.profiles || []).map((p, idx) => {
-                      const standardBarLength = activeStockBarMtr;
-                      const totalCutMtr = parseFloat(((p.dim * p.qty) / 1000).toFixed(3));
-                      const barsCount = Math.max(1, Math.ceil(totalCutMtr / standardBarLength));
-                      const totalPurchasedMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
-                      const grossRemainingMtr = Math.max(0, parseFloat((totalPurchasedMtr - totalCutMtr).toFixed(3)));
-                      const perBarOffcutMtr = parseFloat((grossRemainingMtr / barsCount).toFixed(3));
+                      const opt = optimizeProfilesFFD([p], 1)[0];
+                      const barsCount = opt ? opt.total_bars : 1;
+                      const grossRemainingMm = opt
+                        ? opt.bars.reduce((s, b) => s + Math.max(0, b.remaining_length), 0)
+                        : Math.max(0, activeStockBarMm - p.dim * p.qty);
+                      const perBarOffcutMtr = parseFloat(((grossRemainingMm / Math.max(1, barsCount)) / 1000).toFixed(3));
                       const billingOffcutMtr = parseFloat((perBarOffcutMtr * barsCount).toFixed(3));
+                      const isReusable = perBarOffcutMtr * 1000 >= 400;
 
                       return (
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
                           <td className="p-2.5 font-mono text-slate-500 whitespace-nowrap">{p.code}</td>
-                          <td className="p-2.5 text-right font-mono text-red-500 font-bold text-[10px] whitespace-nowrap">{mtrToAll(perBarOffcutMtr)}</td>
-                          <td className="p-2.5 text-right font-mono">{barsCount}</td>
+                          <td className={`p-2.5 text-right font-mono font-bold text-[10px] whitespace-nowrap ${isReusable ? 'text-emerald-600' : 'text-red-500'}`}>
+                            {mtrToAll(perBarOffcutMtr)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono whitespace-nowrap">{barsCount}</td>
                           <td className="p-2.5 text-right font-mono text-[10px] whitespace-nowrap">{mtrToAll(billingOffcutMtr)}</td>
+                          <td className="p-2.5 text-center whitespace-nowrap">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${isReusable ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
+                              {isReusable ? '♻️ Reusable' : '🗑️ Scrap (<400mm)'}
+                            </span>
+                          </td>
                         </tr>
                       );
                     })}
@@ -7646,7 +7655,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </div>
                 <div>
                   <span className="text-[9px] uppercase font-bold text-slate-400 block">Reusable Rest Minimum</span>
-                  <span className="text-slate-800 font-mono">≥ 800.0 mm</span>
+                  <span className="text-slate-800 font-mono">≥ 400.0 mm</span>
                 </div>
               </div>
 

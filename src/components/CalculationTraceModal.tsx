@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, HelpCircle, ArrowRight, ShieldCheck, Cpu, Code } from 'lucide-react';
+import { X, HelpCircle, ShieldCheck, Cpu, Code } from 'lucide-react';
 import type { CalculationTrace } from '../types/hybridEngineTypes';
 
 interface CalculationTraceModalProps {

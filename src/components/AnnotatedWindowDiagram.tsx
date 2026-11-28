@@ -8,24 +8,15 @@ import {
   Trash,
   ZoomIn,
   ZoomOut,
-  RotateCcw,
-  RotateCw,
   Square,
   Box,
   Layers,
   Sparkles,
-  Grid,
   Maximize2,
   Minimize2,
   Info,
   Lock,
-  Hand,
-  RefreshCw,
-  Sliders,
-  Check,
-  Eye,
-  SlidersHorizontal,
-  ChevronDown
+  Hand
 } from 'lucide-react';
 
 export interface AnnotationText {

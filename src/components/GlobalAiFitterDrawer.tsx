@@ -2,7 +2,7 @@ import React from 'react';
 import { AiFitterReviewer } from './AiFitterReviewer';
 import type { Design } from '../views/Designs';
 import type { FabricatorSystem } from '../types/profile';
-import { X, Sparkles, Bot, Layers, Sliders } from 'lucide-react';
+import { X, Sparkles, Sliders } from 'lucide-react';
 
 interface GlobalAiFitterDrawerProps {
   isOpen: boolean;

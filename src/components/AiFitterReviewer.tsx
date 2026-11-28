@@ -1,39 +1,20 @@
 import React, { useState } from 'react';
 import type { Design } from '../views/Designs';
+import type { FabricatorSystem } from '../types/profile';
 import type {
-  FabricatorSystem,
-  CalculationTrace
-} from '../types/profile';
-import type {
+  CalculationTrace,
   AuditFinding,
   ProposedChange,
   AIConversationMessage,
   AIChatMode,
-  AIConfidenceLevel,
-  KnowledgeSource
+  AIConfidenceLevel
 } from '../types/hybridEngineTypes';
 import { runHybridFabricationEngine } from '../utils/calculationEngine';
-import { evaluateFormulaDSL } from '../utils/formulaParser';
 import {
   Bot,
-  ShieldCheck,
-  AlertTriangle,
-  CheckCircle2,
   Check,
-  X,
   Send,
-  Sparkles,
-  Calculator,
-  Sliders,
-  Layers,
-  Settings,
-  ArrowRight,
-  Info,
-  HelpCircle,
-  RefreshCw,
-  FileText,
-  DollarSign,
-  Maximize2
+  Sparkles
 } from 'lucide-react';
 
 interface AiFitterReviewerProps {
@@ -48,7 +29,7 @@ export const AiFitterReviewer: React.FC<AiFitterReviewerProps> = ({
   design,
   onUpdateDesign,
   fabricatorSystem,
-  onOpenTraceModal,
+  onOpenTraceModal: _onOpenTraceModal,
   isGlobalDrawer = false
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'audit' | 'chat'>('audit');

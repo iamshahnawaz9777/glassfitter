@@ -183,10 +183,10 @@ export const DesignProfileOptimizer: React.FC<DesignProfileOptimizerProps> = ({
       try {
         const engineRes = runFabricatorSystemEngine(design.width, design.height, false, fabricatorSystem);
         if (engineRes && engineRes.success) {
-          calcShutterW = Math.round(engineRes.shutterWidth);
-          calcShutterH = Math.round(engineRes.shutterHeight);
-          outerW = engineRes.outerW;
-          outerH = engineRes.outerH;
+          calcShutterW = Math.round(engineRes.shutterWidth ?? calcShutterW);
+          calcShutterH = Math.round(engineRes.shutterHeight ?? calcShutterH);
+          outerW = engineRes.outerW ?? outerW;
+          outerH = engineRes.outerH ?? outerH;
         }
       } catch (err) {
         console.warn('Fabricator engine evaluation fallback in optimizer:', err);

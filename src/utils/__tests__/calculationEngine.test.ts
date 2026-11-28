@@ -177,4 +177,26 @@ describe('Phase 1: Calculation & Formula Engine', () => {
     expect(largeSpan.largeSpanWarning).toContain('L/175');
     expect(largeSpan.largeSpanWarning).toContain('F+S+S+F');
   });
+
+  it('scales perimeter consumables and linear profile weights proportionally from 1500x1200 to 2400x1800 S-35MM', () => {
+    const s35 = {
+      tracks: 2,
+      shutterWidthFormula: '(W + 2) / 2',
+      shutterHeightFormula: 'H - 64',
+      glassWidthFormula: 'ShutterW - 108',
+      glassHeightFormula: 'ShutterH - 108',
+      glassDeductionConstant: 108,
+      hardwareList: [
+        { hardwareId: 'EPDM-U-GASKET', itemName: 'EPDM U-Gasket', quantityPerUnit: 1, quantityFormula: 'GlassPerimeterM', unit: 'Mtr' },
+        { hardwareId: 'WOOL-PILE', itemName: 'Wool Pile', quantityPerUnit: 1, quantityFormula: 'SashPerimeterM', unit: 'Mtr' },
+        { hardwareId: 'SILICONE', itemName: 'Silicone', quantityPerUnit: 1, quantityFormula: 'FramePerimeterM / 4', unit: 'CAN' },
+      ],
+    };
+    const small = runFabricatorSystemEngine(1500, 1200, false, s35);
+    const large = runFabricatorSystemEngine(2400, 1800, false, s35);
+    expect(large.perimeters!.glassPerimeterM).toBeGreaterThan(small.perimeters!.glassPerimeterM);
+    expect(large.perimeters!.sashPerimeterM).toBeGreaterThan(small.perimeters!.sashPerimeterM);
+    expect(large.perimeters!.framePerimeterM).toBeGreaterThan(small.perimeters!.framePerimeterM);
+    expect(large.calculatedHardware![0].computedQty).toBeGreaterThan(small.calculatedHardware![0].computedQty);
+  });
 });
