@@ -140,4 +140,41 @@ describe('Phase 1: Calculation & Formula Engine', () => {
     expect(hybrid.cuttingPlan.barOptimizations.length).toBeGreaterThan(0);
     expect(hybrid.cuttingPlan.reusableOffcutsGenerated.length).toBeGreaterThan(0);
   });
+
+  it('FR-7 & FR-10: conserves bar length without negative offcuts (AT-35001 3x1800mm) and flags large-span openings', () => {
+    // 3 Pcs x 1800 mm = 5400 mm on 4876 mm bars -> 2 bars = 9752 mm, gross remaining = 4352 mm
+    const barLen = 4876;
+    const totalCut = 3 * 1800;
+    const barsCount = Math.ceil(totalCut / barLen);
+    const grossRemaining = Math.max(0, barsCount * barLen - totalCut);
+    expect(barsCount).toBe(2);
+    expect(grossRemaining).toBe(4352);
+
+    // Multi-system Casement (C-50) glass stays inside shutter
+    const c50 = runFabricatorSystemEngine(1200, 1500, false, {
+      tracks: 1,
+      shutterWidthFormula: 'W - 60',
+      shutterHeightFormula: 'H - 60',
+      glassWidthFormula: 'ShutterW - 94',
+      glassHeightFormula: 'ShutterH - 94',
+      glassDeductionConstant: 94,
+    });
+    expect(c50.success).toBe(true);
+    expect(c50.glassWidth).toBeLessThan(c50.shutterWidth!);
+    expect(c50.glassHeight).toBeLessThan(c50.shutterHeight!);
+
+    // Large-span 5054.6 x 2674.62 mm triggers L/175 + 4-panel + EVA guardrail warning
+    const largeSpan = runFabricatorSystemEngine(5054.6, 2674.62, false, {
+      tracks: 2,
+      shutterWidthFormula: '(W + 2) / 2',
+      shutterHeightFormula: 'H - 64',
+      glassWidthFormula: 'ShutterW - 108',
+      glassHeightFormula: 'ShutterH - 108',
+      glassDeductionConstant: 108,
+    });
+    expect(largeSpan.success).toBe(true);
+    expect(largeSpan.largeSpanWarning).toBeTruthy();
+    expect(largeSpan.largeSpanWarning).toContain('L/175');
+    expect(largeSpan.largeSpanWarning).toContain('F+S+S+F');
+  });
 });

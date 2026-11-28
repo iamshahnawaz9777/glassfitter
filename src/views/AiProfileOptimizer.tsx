@@ -184,7 +184,7 @@ function ffdPack(
           bar.cuts.push({ profileName: piece.profileName, cutLengthMm: piece.cutLengthMm, quantity: 1 });
         }
         bar.usedMm += pieceWithKerf;
-        bar.wasteMm = bar.stockLengthMm - bar.usedMm;
+        bar.wasteMm = Math.max(0, bar.stockLengthMm - bar.usedMm);
         placed = true;
         break;
       }
@@ -195,7 +195,7 @@ function ffdPack(
         stockLengthMm,
         cuts: [{ profileName: piece.profileName, cutLengthMm: piece.cutLengthMm, quantity: 1 }],
         usedMm: pieceWithKerf,
-        wasteMm: stockLengthMm - pieceWithKerf,
+        wasteMm: Math.max(0, stockLengthMm - pieceWithKerf),
         profileName: piece.profileName,
       });
     }

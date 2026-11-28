@@ -4163,11 +4163,60 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       dim: hw.notes || (hw.hardwareCategory ? `${hw.hardwareCategory} Hardware` : '-'),
       qty: Number(((hw.computedQty ?? hw.quantityPerUnit ?? 1) * (d.qty || 1)).toFixed(3)),
       unit: hw.unit || 'Pcs',
-      pos: hw.hardwareCategory || 'Fabrication'
+      pos: hw.hardwareCategory || 'Fabrication',
+      packageQty: hw.packageQty,
+      packageUnit: hw.packageUnit
     }));
 
+    // Perimeter-driven consumables (EPDM Gasket, Wool Pile, Silicone) when not already defined in systemHardware
+    const glassPerimM = calc?.success && calc.perimeters ? calc.perimeters.glassPerimeterM : Number(((paneWidths.length * 2 * (shutterW + shutterH)) / 1000).toFixed(3));
+    const sashPerimM = calc?.success && calc.perimeters ? calc.perimeters.sashPerimeterM : Number(((paneWidths.length * 2 * (shutterW + shutterH)) / 1000).toFixed(3));
+    const framePerimM = calc?.success && calc.perimeters ? calc.perimeters.framePerimeterM : Number(((2 * (d.width + d.height)) / 1000).toFixed(3));
+    const hasGasket = systemHardware.some((h: any) => h.desc.toLowerCase().includes('gasket'));
+    const hasWoolPile = systemHardware.some((h: any) => h.desc.toLowerCase().includes('wool') || h.desc.toLowerCase().includes('pile'));
+    const hasSilicone = systemHardware.some((h: any) => h.desc.toLowerCase().includes('silicone'));
+
+    const perimeterConsumables: { desc: string; code: string; dim: string; qty: number; unit: string; pos: string; packageQty?: number; packageUnit?: string }[] = [];
+    if (!hasGasket) {
+      perimeterConsumables.push({
+        desc: 'EPDM U-GASKET (GLASS PERIMETER)',
+        code: 'ALU-HW-GASKET',
+        dim: `${glassPerimM} Mtr/unit`,
+        qty: Number((glassPerimM * (d.qty || 1)).toFixed(3)),
+        unit: 'Mtr',
+        pos: 'Fabrication',
+        packageQty: Math.max(1, Math.ceil((glassPerimM * (d.qty || 1)) / 50)),
+        packageUnit: 'Roll'
+      });
+    }
+    if (!hasWoolPile) {
+      perimeterConsumables.push({
+        desc: 'WEATHER STRIPPING WOOL PILE',
+        code: 'ALU-HW-WOOLPILE',
+        dim: `${sashPerimM} Mtr/unit`,
+        qty: Number((sashPerimM * (d.qty || 1)).toFixed(3)),
+        unit: 'Mtr',
+        pos: 'Fabrication',
+        packageQty: Math.max(1, Math.ceil((sashPerimM * (d.qty || 1)) / 50)),
+        packageUnit: 'Roll'
+      });
+    }
+    if (!hasSilicone) {
+      const siliconeCans = Number((((framePerimM / 4) * (d.qty || 1))).toFixed(2));
+      perimeterConsumables.push({
+        desc: 'NEUTRAL SILICONE SEALANT',
+        code: 'ALU-HW-SILICONE',
+        dim: `${framePerimM} Mtr frame`,
+        qty: Math.max(1, Math.ceil(siliconeCans)),
+        unit: 'CAN',
+        pos: 'Installation',
+        packageQty: Math.max(1, Math.ceil(siliconeCans)),
+        packageUnit: 'CAN'
+      });
+    }
+
     // Assemble complete hardware list matching Hardware Details & Specifications tab
-    const hardware: { desc: string; code: string; dim: string; qty: number; unit: string; pos: string }[] = [];
+    const hardware: { desc: string; code: string; dim: string; qty: number; unit: string; pos: string; packageQty?: number; packageUnit?: string }[] = [];
 
     // Always include manually added items from Hardware tab
     hardware.push(...manualHardware);
@@ -4181,7 +4230,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       if (!hasSystemHandle && dynamicHandles.length > 0) {
         hardware.push(...dynamicHandles);
       }
-      hardware.push(...systemHardware);
+      hardware.push(...systemHardware, ...perimeterConsumables);
     } else {
       // If neither custom nor system hardware, add dynamic handles and fallback items
       if (dynamicHandles.length > 0) {
@@ -5869,8 +5918,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       </td>
                     )}
                     <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{p.desc}</td>
-                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{p.code}</td>
-                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px]">
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px] whitespace-nowrap">{p.code}</td>
+                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px] whitespace-nowrap">
                       {isEditingReport ? (
                         <input
                           type="number"
@@ -5887,7 +5936,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         mmToAll(p.dim)
                       )}
                     </td>
-                    <td className="p-2 border-r border-slate-200 text-center font-mono text-slate-600 text-[10px]">{p.angle || '90° 90°'}</td>
+                    <td className="p-2 border-r border-slate-200 text-center font-mono text-slate-600 text-[10px] whitespace-nowrap">
+                      {(p.angle || '90° / 90°').replace('90° 90°', '90° / 90°').replace('45° 135°', '45° / 135°')}
+                    </td>
                     <td className="p-2 border-r border-slate-200 text-center font-mono font-bold text-slate-900 text-[11px]">
                       {isEditingReport ? (
                         <input
@@ -5921,7 +5972,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       </td>
                     )}
                     <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{h.desc}</td>
-                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{h.code}</td>
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px] whitespace-nowrap">{h.code}</td>
                     <td className="p-2 border-r border-slate-200 text-right font-mono text-slate-600 text-[11px]">
                       {isEditingReport ? (
                         <input
@@ -5973,8 +6024,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       </td>
                     )}
                     <td className="p-2 border-r border-slate-200 font-semibold text-slate-800 text-[11px]">{g.desc}</td>
-                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px]">{d.glass}</td>
-                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px]">
+                    <td className="p-2 border-r border-slate-200 font-mono text-slate-600 text-[11px] whitespace-nowrap">{d.glass}</td>
+                    <td className="p-2 border-r border-slate-200 text-right font-mono font-bold text-slate-900 text-[11px] whitespace-nowrap">
                       {isEditingReport ? (
                         <input
                           type="text"
@@ -6027,12 +6078,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       return (
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
-                          <td className="p-2.5 font-mono text-slate-500">{p.code}</td>
+                          <td className="p-2.5 font-mono text-slate-500 whitespace-nowrap">{p.code}</td>
                           <td className="p-2.5 text-slate-650 uppercase font-medium">{d.colorName}</td>
-                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(standardBarLength)}</td>
+                          <td className="p-2.5 text-right font-mono text-[10px] whitespace-nowrap">{mtrToAll(standardBarLength)}</td>
                           <td className="p-2.5 text-right font-mono font-semibold">{barsCount}</td>
-                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px]">{mtrToAll(billingQtyMtr)}</td>
-                          <td className="p-2.5 text-right font-mono font-semibold">{barsCount} Pcs</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px] whitespace-nowrap">{mtrToAll(billingQtyMtr)}</td>
+                          <td className="p-2.5 text-right font-mono font-semibold whitespace-nowrap">{barsCount} Pcs</td>
                         </tr>
                       );
                     })}
@@ -6058,16 +6109,20 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   <tbody>
                     {(report.profiles || []).map((p, idx) => {
                       const standardBarLength = activeStockBarMtr;
-                      const panelCutLength = p.dim / 1000;
-                      const leftoverLength = parseFloat((standardBarLength - (panelCutLength * (p.qty % 4 || 1))).toFixed(3));
+                      const totalCutMtr = parseFloat(((p.dim * p.qty) / 1000).toFixed(3));
+                      const barsCount = Math.max(1, Math.ceil(totalCutMtr / standardBarLength));
+                      const totalPurchasedMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
+                      const grossRemainingMtr = Math.max(0, parseFloat((totalPurchasedMtr - totalCutMtr).toFixed(3)));
+                      const perBarOffcutMtr = parseFloat((grossRemainingMtr / barsCount).toFixed(3));
+                      const billingOffcutMtr = parseFloat((perBarOffcutMtr * barsCount).toFixed(3));
 
                       return (
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
-                          <td className="p-2.5 font-mono text-slate-500">{p.code}</td>
-                          <td className="p-2.5 text-right font-mono text-red-500 font-bold text-[10px]">{mtrToAll(leftoverLength > 0 ? leftoverLength : 0.85)}</td>
-                          <td className="p-2.5 text-right font-mono">{p.qty}</td>
-                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(parseFloat((leftoverLength * p.qty).toFixed(2)))}</td>
+                          <td className="p-2.5 font-mono text-slate-500 whitespace-nowrap">{p.code}</td>
+                          <td className="p-2.5 text-right font-mono text-red-500 font-bold text-[10px] whitespace-nowrap">{mtrToAll(perBarOffcutMtr)}</td>
+                          <td className="p-2.5 text-right font-mono">{barsCount}</td>
+                          <td className="p-2.5 text-right font-mono text-[10px] whitespace-nowrap">{mtrToAll(billingOffcutMtr)}</td>
                         </tr>
                       );
                     })}
@@ -6457,10 +6512,25 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
                         return (
                           <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50 font-medium">
-                            <td className="p-2.5 font-mono text-slate-500 font-bold">{h.code}</td>
+                            <td className="p-2.5 font-mono text-slate-500 font-bold whitespace-nowrap">{h.code}</td>
                             <td className="p-2.5 text-slate-800">{h.desc}</td>
-                            <td className="p-2.5 text-center font-bold text-[10px] text-slate-500">{h.pos}</td>
-                            <td className="p-2.5 text-right font-mono font-bold text-indigo-650">{h.qty * d.qty} {h.unit}</td>
+                            <td className="p-2.5 text-center font-bold text-[10px]">
+                              <span className={`px-2 py-0.5 rounded-full border ${
+                                (h.pos || '').toLowerCase().includes('install')
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}>
+                                {h.pos || 'Fabrication'}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-right font-mono font-bold text-indigo-650 whitespace-nowrap">
+                              {h.qty * d.qty} {h.unit}
+                              {(h as any).packageQty && (h as any).packageUnit ? (
+                                <span className="block text-[9px] text-slate-400 font-normal">
+                                  ({(h as any).packageQty} {(h as any).packageUnit})
+                                </span>
+                              ) : null}
+                            </td>
                             <td className="p-2.5 text-slate-500 text-[11px]">{installDetails}</td>
                           </tr>
                         );
@@ -7486,12 +7556,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       return (
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
-                          <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
-                          <td className="p-2.5 text-right font-mono text-slate-500 text-[10px]">{mtrToAll(standardBarLength)}</td>
+                          <td className="p-2.5 font-mono text-slate-500 font-bold whitespace-nowrap">{pa.code}</td>
+                          <td className="p-2.5 text-right font-mono text-slate-500 text-[10px] whitespace-nowrap">{mtrToAll(standardBarLength)}</td>
                           <td className="p-2.5 text-center font-mono font-bold text-slate-700 bg-slate-100/50">{pa.totalCutsQty} Pcs</td>
-                          <td className="p-2.5 text-right font-mono font-semibold text-slate-700 text-[10px]">{mtrToAll(totalNetMtr)}</td>
-                          <td className="p-2.5 text-right font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm">{barsCount} Bars</td>
-                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px]">{mtrToAll(billingQtyMtr)}</td>
+                          <td className="p-2.5 text-right font-mono font-semibold text-slate-700 text-[10px] whitespace-nowrap">{mtrToAll(totalNetMtr)}</td>
+                          <td className="p-2.5 text-right font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm whitespace-nowrap">{barsCount} Bars</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px] whitespace-nowrap">{mtrToAll(billingQtyMtr)}</td>
                           <td className="p-2.5 text-right font-mono text-slate-600">{totalWeightKg} kg</td>
                         </tr>
                       );
@@ -7543,11 +7613,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       return (
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
-                          <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
-                          <td className="p-2.5 text-right font-mono">{barsCount} Bars</td>
-                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(totalNetMtr)}</td>
-                          <td className="p-2.5 text-right font-mono text-emerald-600 font-bold text-[10px]">{mtrToAll(reusableMtr)}</td>
-                          <td className="p-2.5 text-right font-mono text-amber-600 font-bold text-[10px]">{mtrToAll(scrapMtr)}</td>
+                          <td className="p-2.5 font-mono text-slate-500 font-bold whitespace-nowrap">{pa.code}</td>
+                          <td className="p-2.5 text-right font-mono whitespace-nowrap">{barsCount} Bars</td>
+                          <td className="p-2.5 text-right font-mono text-[10px] whitespace-nowrap">{mtrToAll(totalNetMtr)}</td>
+                          <td className="p-2.5 text-right font-mono text-emerald-600 font-bold text-[10px] whitespace-nowrap">{mtrToAll(reusableMtr)}</td>
+                          <td className="p-2.5 text-right font-mono text-amber-600 font-bold text-[10px] whitespace-nowrap">{mtrToAll(scrapMtr)}</td>
                         </tr>
                       );
                     })}

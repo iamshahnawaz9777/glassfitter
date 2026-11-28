@@ -182,6 +182,14 @@ export function runFabricatorSystemEngine(
       );
     }
 
+    // Large-span & L/175 deflection / roller load guardrail (FR-10)
+    let largeSpanWarning: string | undefined;
+    if (W > 3200 || H > 2400 || shutterW > 1400 || shutterH > 2300) {
+      largeSpanWarning =
+        `Large-span opening (${W}×${H}mm, sash ${shutterW}×${shutterH}mm): verify L/175 deflection limits against Nakoda section drawings, consider splitting into 4-panel (F+S+S+F) center-parting, and confirm heavy-duty roller & EVA laminated glass weight before cutting.`;
+      warnings.push(largeSpanWarning);
+    }
+
     // 3b. Asymmetric 4-shutter (F+S+S+F) or per-panel glass widths
     const panelGlassWidths: number[] = Array.from({ length: N }, (_, idx) => {
       const isOuterFixed = N >= 4 && (idx === 0 || idx === N - 1);
@@ -268,6 +276,7 @@ export function runFabricatorSystemEngine(
         framePerimeterM
       },
       warnings,
+      largeSpanWarning,
       calculatedProfiles,
       calculatedHardware,
       hardwareList: system.hardwareList || [],
