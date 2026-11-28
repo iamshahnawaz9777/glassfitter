@@ -5,6 +5,7 @@ import { NAKODA_PROFILE_SAMPLES } from '../data/profileSeed';
 import { db } from '../database/db';
 import { askGlassAI } from '../utils/aiService';
 import { runFabricatorSystemEngine, runHybridFabricationEngine } from '../utils/calculationEngine';
+import { mmToAll, dimToAll, mtrToAll } from '../utils/unitConverters';
 import { CalculationTraceModal } from '../components/CalculationTraceModal';
 import type { CalculationTrace } from '../types/hybridEngineTypes';
 import { ProfileSectionDiagram } from '../components/ProfileSectionDiagram';
@@ -651,33 +652,6 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
   const [sizeUnit, setSizeUnit] = useState<'mm' | 'ft'>('mm');
-
-  // === Multi-unit dimension helpers (mm / inch / feet) for fitter reports ===
-  const mmToAll = (mm: number): string => {
-    if (!mm && mm !== 0) return '0';
-    const inches = mm / 25.4;
-    const feet = Math.floor(inches / 12);
-    const remInches = inches % 12;
-    return `${mm} mm / ${inches.toFixed(2)}" / ${feet}'${remInches.toFixed(1)}"`;
-  };
-  const dimToAll = (dimStr: string): string => {
-    if (!dimStr) return '';
-    const parts = dimStr.toUpperCase().split('X').map(s => parseFloat(s.trim()) || 0);
-    const w = parts[0] || 0;
-    const h = parts[1] || 0;
-    const wIn = w / 25.4; const hIn = h / 25.4;
-    const wFt = Math.floor(wIn / 12); const wRem = wIn % 12;
-    const hFt = Math.floor(hIn / 12); const hRem = hIn % 12;
-    return `${w}×${h} mm / ${wIn.toFixed(2)}"×${hIn.toFixed(2)}" / ${wFt}'${wRem.toFixed(1)}"×${hFt}'${hRem.toFixed(1)}"`;
-  };
-  const mtrToAll = (mtr: number): string => {
-    if (!mtr && mtr !== 0) return '0';
-    const mm = Math.round(mtr * 1000);
-    const inches = mm / 25.4;
-    const feet = Math.floor(inches / 12);
-    const remInches = inches % 12;
-    return `${mm} mm / ${inches.toFixed(2)}" / ${feet}'${remInches.toFixed(1)}"`;
-  };
   const [cadViewMode, setCadViewMode] = useState<'2d' | '3d_iso' | '3d_section' | '3d_realistic' | '3d_wall'>('2d');
   const is3DView = cadViewMode !== '2d';
   const [rotation, setRotation] = useState<{ x: number; y: number }>({ x: 0, y: 0 });

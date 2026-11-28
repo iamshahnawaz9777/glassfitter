@@ -8,7 +8,7 @@ import type {
   CustomSystemHardware, 
   CustomSystemProfileMapping 
 } from '../types/profile';
-import { evaluateFormulaDSL, validateFormulaSyntax } from '../utils/formulaParser';
+import { evaluateFormulaDSL } from '../utils/formulaParser';
 import { 
   Layers, 
   Plus, 
@@ -18,24 +18,14 @@ import {
   Trash2, 
   Check, 
   X, 
-  Wrench, 
-  Ruler, 
-  Cpu, 
   ArrowRight, 
-  Sparkles, 
-  Info, 
   ShieldCheck, 
-  Box,
   Play,
   CheckCircle2,
   AlertTriangle,
-  FileCheck,
   Award,
   MessageSquarePlus,
   Zap,
-  Sliders,
-  Settings,
-  Grid,
   Save,
   LayoutDashboard,
   Upload,
@@ -72,7 +62,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
 
   // Suggest Change Modal state
   const [isSuggestModalOpen, setIsSuggestModalOpen] = useState<boolean>(false);
-  const [suggestedSystem, setSuggestedSystem] = useState<FabricatorSystem | null>(null);
+  const [, setSuggestedSystem] = useState<FabricatorSystem | null>(null);
   const [suggestForm, setSuggestForm] = useState({ fitterName: '', parameterName: 'glassWidthFormula', currentValue: '', suggestedValue: '', reason: '' });
 
   // Live Formula Tester State in Editor

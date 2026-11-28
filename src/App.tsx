@@ -12,7 +12,6 @@ import { AiProfileOptimizer } from './views/AiProfileOptimizer';
 import { Accounts } from './views/Accounts';
 import { db } from './database/db';
 import type { WindowType } from './database/db';
-import { GlobalAiFitterDrawer } from './components/GlobalAiFitterDrawer';
 import { 
   LayoutDashboard, 
   ListOrdered, 
@@ -25,7 +24,6 @@ import {
   Menu,
   X,
   Sparkles,
-  SlidersHorizontal,
   Ruler,
   Sun,
   Moon,
@@ -48,7 +46,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [isGlobalAiDrawerOpen, setIsGlobalAiDrawerOpen] = useState<boolean>(false);
+  const [, setIsGlobalAiDrawerOpen] = useState<boolean>(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('theme') as 'light' | 'dark') || 'dark';
   });

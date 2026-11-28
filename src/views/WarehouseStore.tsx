@@ -16,7 +16,6 @@ import {
   Download,
   Scissors
 } from 'lucide-react';
-import type { OffcutItem } from '../types/hybridEngineTypes';
 
 export const WarehouseStore: React.FC = () => {
   const [inventory, setInventory] = useState<HardwareItem[]>([]);

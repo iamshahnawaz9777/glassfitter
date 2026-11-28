@@ -11,8 +11,7 @@ import type {
   ProfileBarOptimization,
   FabricationCalculationResult,
   ManualOverride,
-  OffcutItem,
-  SystemAssemblyStep
+  OffcutItem
 } from '../types/hybridEngineTypes';
 
 export interface LegacyCalculationResult {
@@ -353,7 +352,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
 
   // 2. Default Panels configuration if none provided
   const panelCount = inputPanels?.length || (safeSystem as any).trackCount || 2;
-  const movingPanelsCount = inputPanels?.filter(p => p.state === 'MOVING').length || Math.max(1, panelCount - 1);
+  const movingPanelsCount = inputPanels?.filter((p: any) => p.state === 'MOVING').length || Math.max(1, panelCount - 1);
 
   const panels: PanelState[] = inputPanels || Array.from({ length: panelCount }, (_, i) => ({
     id: `p-${i + 1}`,
@@ -404,7 +403,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
         { id: 'fr-gh', parameterName: 'GLASS_HEIGHT', formulaExpression: (system as any).glassHeightFormula || 'SASH_HEIGHT - 4', unit: 'mm', description: 'Glass Height Formula', sourceRuleCode: 'SYS-GH', ruleConfidence: 'PRODUCTION_VERIFIED' as const }
       ];
 
-  formulaRulesList.forEach(rule => {
+  formulaRulesList.forEach((rule: any) => {
     const res = evaluateFormulaDSL(rule.formulaExpression, formulaContext);
     if (res.success) {
       formulaContext[rule.parameterName] = res.result;
@@ -454,7 +453,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   }
 
   // Thickness specific glass rule check
-  const thicknessGlassRule = (system.glassRules || []).find(g => g.thicknessMm === glassThicknessMm);
+  const thicknessGlassRule = (system.glassRules || []).find((g: any) => g.thicknessMm === glassThicknessMm);
   let glassWidthDeduction = 4;
   let glassHeightDeduction = 4;
 
@@ -484,7 +483,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   }
 
   // Apply Manual Overrides if any exist
-  manualOverrides.forEach(override => {
+  manualOverrides.forEach((override: any) => {
     if (override.parameter === 'SASH_WIDTH') calculatedSashW = override.finalValue;
     if (override.parameter === 'SASH_HEIGHT') calculatedSashH = override.finalValue;
     if (override.parameter === 'GLASS_WIDTH') calculatedGlassW = override.finalValue;
@@ -528,7 +527,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   const profileCuts: ProfileCut[] = [];
   let totalSashProfileWeightKg = 0;
 
-  (system.profileRules || []).forEach(rule => {
+  (system.profileRules || []).forEach((rule: any) => {
     const qtyRes = evaluateFormulaDSL(rule.quantityFormula, formulaContext);
     const lenRes = evaluateFormulaDSL(rule.lengthFormula, formulaContext);
     
@@ -563,7 +562,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   formulaContext['SashPerimeterM'] = Number((panelCount * 2 * (calculatedSashW + calculatedSashH) / 1000).toFixed(3));
   formulaContext['FramePerimeterM'] = Number((2 * (frameWidthMm + frameHeightMm) / 1000).toFixed(3));
 
-  (system.hardwareRules || []).forEach(hRule => {
+  (system.hardwareRules || []).forEach((hRule: any) => {
     const qtyRes = evaluateFormulaDSL(hRule.quantityFormula, formulaContext);
     const qty = qtyRes.success ? Math.max(1, Math.round(qtyRes.result)) : 2;
     const rollerCapacity = hRule.loadCapacityKg;
@@ -671,7 +670,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
 
     sortedCuts.forEach((cutLen) => {
       // Check existing offcut match first
-      const availOffcut = existingOffcuts.find(o => o.profileCode === pCode && o.status === 'AVAILABLE' && o.lengthMm >= cutLen + sawKerf);
+      const availOffcut = existingOffcuts.find((o: any) => o.profileCode === pCode && o.status === 'AVAILABLE' && o.lengthMm >= cutLen + sawKerf);
       if (availOffcut) {
         matchedOffcuts.push({
           offcutId: availOffcut.id,
