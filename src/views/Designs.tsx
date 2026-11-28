@@ -4182,14 +4182,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       pos: item.type || 'Custom Hardware'
     }));
 
-    // 2. System preset hardware from active fabricator system (shown on Hardware Details tab)
-    const systemHardware = (activeSys?.hardwareList || []).map((hw, idx) => ({
+    // 2. System preset hardware from active fabricator system (with perimeter-driven quantityFormula support)
+    const systemHardware = (calc?.success && calc.calculatedHardware ? calc.calculatedHardware : (activeSys?.hardwareList || [])).map((hw: any, idx: number) => ({
       desc: hw.itemName,
       code: (hw.hardwareId || `HW-SYS-${idx + 1}`).toUpperCase(),
-      dim: hw.notes || '-',
-      qty: (hw.quantityPerUnit || 1) * (d.qty || 1),
+      dim: hw.notes || (hw.hardwareCategory ? `${hw.hardwareCategory} Hardware` : '-'),
+      qty: Number(((hw.computedQty ?? hw.quantityPerUnit ?? 1) * (d.qty || 1)).toFixed(3)),
       unit: hw.unit || 'Pcs',
-      pos: 'System Hardware'
+      pos: hw.hardwareCategory || 'Fabrication'
     }));
 
     // Assemble complete hardware list matching Hardware Details & Specifications tab

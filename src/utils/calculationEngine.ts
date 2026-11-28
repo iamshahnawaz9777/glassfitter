@@ -120,7 +120,7 @@ export function runFabricatorSystemEngine(
     glassDeductionConstant: number;
     meshWidthFormula?: string;
     meshHeightFormula?: string;
-    hardwareList?: Array<{ itemName: string; quantityPerUnit: number; unit: string; pricePerUnit?: number; notes?: string; quantityFormula?: string }>;
+    hardwareList?: Array<{ itemName: string; quantityPerUnit: number; unit: string; pricePerUnit?: number; notes?: string; quantityFormula?: string; hardwareCategory?: 'Fabrication' | 'Installation'; packageQty?: number; packageUnit?: string }>;
     profileList?: Array<{ profileCode: string; profileName: string; category: string; piecesPerWindow?: number; cutFormula?: string; customFormulaW?: string; customFormulaH?: string; weightKgPerMeter?: number; standardBarLengthMm?: number }>;
   },
   panelCountOverride?: number
@@ -210,7 +210,33 @@ export function runFabricatorSystemEngine(
     const resMeshW = system.meshWidthFormula ? evaluateFormulaDSL(system.meshWidthFormula, meshCtx) : null;
     const resMeshH = system.meshHeightFormula ? evaluateFormulaDSL(system.meshHeightFormula, meshCtx) : null;
 
-    // 5. Per-profile cut lengths evaluation
+    // 5. Perimeter variables & Per-profile cut lengths evaluation
+    const glassPerimeterM = Number((N * 2 * ((glassW > 0 ? glassW : 0) + (glassH > 0 ? glassH : 0)) / 1000).toFixed(3));
+    const sashPerimeterM = Number((N * 2 * (shutterW + shutterH) / 1000).toFixed(3));
+    const framePerimeterM = Number((2 * (outerW + outerH) / 1000).toFixed(3));
+    const hwCtx: Record<string, number> = {
+      ...meshCtx,
+      GlassPerimeterM: glassPerimeterM,
+      SashPerimeterM: sashPerimeterM,
+      FramePerimeterM: framePerimeterM,
+      PaneCount: N
+    };
+
+    const calculatedHardware = (system.hardwareList || []).map((hw) => {
+      let computedQty = hw.quantityPerUnit || 1;
+      if (hw.quantityFormula && hw.quantityFormula.trim()) {
+        const r = evaluateFormulaDSL(hw.quantityFormula, hwCtx);
+        if (r.success && r.result >= 0) {
+          computedQty = r.result;
+        }
+      }
+      return {
+        ...hw,
+        computedQty,
+        hardwareCategory: hw.hardwareCategory || 'Fabrication'
+      };
+    });
+
     const calculatedProfiles = (system.profileList || []).map((prof) => {
       const formula = prof.cutFormula || prof.customFormulaW || prof.customFormulaH;
       let cutLengthMm: number | null = null;
@@ -237,8 +263,14 @@ export function runFabricatorSystemEngine(
       panelGlassWidths,
       meshWidth: resMeshW?.success ? resMeshW.result : undefined,
       meshHeight: resMeshH?.success ? resMeshH.result : undefined,
+      perimeters: {
+        glassPerimeterM,
+        sashPerimeterM,
+        framePerimeterM
+      },
       warnings,
       calculatedProfiles,
+      calculatedHardware,
       hardwareList: system.hardwareList || [],
       profileList: system.profileList || []
     };
@@ -527,6 +559,9 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   const maxPanelWeight = Math.max(...panelWeightsKg, 0);
 
   const hardwareRequirements: HardwareRequirement[] = [];
+  formulaContext['GlassPerimeterM'] = Number((panelCount * 2 * (calculatedGlassW + calculatedGlassH) / 1000).toFixed(3));
+  formulaContext['SashPerimeterM'] = Number((panelCount * 2 * (calculatedSashW + calculatedSashH) / 1000).toFixed(3));
+  formulaContext['FramePerimeterM'] = Number((2 * (frameWidthMm + frameHeightMm) / 1000).toFixed(3));
 
   (system.hardwareRules || []).forEach(hRule => {
     const qtyRes = evaluateFormulaDSL(hRule.quantityFormula, formulaContext);

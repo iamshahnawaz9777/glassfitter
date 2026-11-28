@@ -77,4 +77,30 @@ describe('Phase 1: Calculation & Formula Engine', () => {
     });
     expect(hybridRes.warnings.some(w => w.code === 'GLASS_EXCEEDS_SASH')).toBe(true);
   });
+
+  it('calculates perimeter-driven hardware (EPDM U-Gasket = 7.884 m on 1500x1500 S-35MM)', () => {
+    const s35WithGasket = {
+      tracks: 2,
+      shutterWidthFormula: '(W + 2) / 2',
+      shutterHeightFormula: 'H - 64',
+      glassWidthFormula: 'ShutterW - 108',
+      glassHeightFormula: 'ShutterH - 108',
+      glassDeductionConstant: 108,
+      hardwareList: [
+        {
+          hardwareId: 'EPDM-U-GASKET',
+          itemName: 'EPDM U-Gasket',
+          quantityPerUnit: 1,
+          quantityFormula: 'GlassPerimeterM',
+          unit: 'Mtr',
+          hardwareCategory: 'Fabrication' as const,
+        },
+      ],
+    };
+
+    const res = runFabricatorSystemEngine(1500, 1500, false, s35WithGasket);
+    expect(res.success).toBe(true);
+    expect(res.perimeters?.glassPerimeterM).toBeCloseTo(7.884, 3);
+    expect(res.calculatedHardware?.[0].computedQty).toBeCloseTo(7.88, 2);
+  });
 });
