@@ -4623,8 +4623,15 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
   // ── Shared profile-optimization helpers (used by both renderReportView and renderProjectMasterReportView) ──
 
+  const activeStockBarMm = selectedFabricatorSystem?.defaultBarLengthMm || 4876;
+  const activeStockBarMtr = Number((activeStockBarMm / 1000).toFixed(3));
+
   const getProfileWeight = (code: string): number => {
     const codeUpper = code.toUpperCase();
+    const sysProf = selectedFabricatorSystem?.profileList?.find(p => p.profileCode?.toUpperCase() === codeUpper);
+    if (sysProf?.weightKgPerMeter && sysProf.weightKgPerMeter > 0) {
+      return sysProf.weightKgPerMeter;
+    }
     if (codeUpper === 'APTS-T1') return 1.160;
     if (codeUpper === 'APTS-TB-4516') return 0.840;
     if (codeUpper === 'APTS-SP-4516') return 0.680;
@@ -4670,7 +4677,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   }
 
   const optimizeProfilesFFD = (profilesList: any[], designQty: number): ProfileOptResult[] => {
-    const stock_length = 5487.0;
+    const stock_length = activeStockBarMm;
     const cutting_tolerance = 10.0;
     const saw_kerf = 10.0;
     const reusable_threshold = 800.0;
@@ -6038,7 +6045,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   </thead>
                   <tbody>
                     {(report.profiles || []).map((p, idx) => {
-                      const standardBarLength = 5.487;
+                      const standardBarLength = activeStockBarMtr;
                       const totalLengthMtr = parseFloat(((p.dim * p.qty) / 1000).toFixed(3));
                       const barsCount = Math.ceil(totalLengthMtr / standardBarLength);
                       const billingQtyMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
@@ -6076,7 +6083,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   </thead>
                   <tbody>
                     {(report.profiles || []).map((p, idx) => {
-                      const standardBarLength = 5.487;
+                      const standardBarLength = activeStockBarMtr;
                       const panelCutLength = p.dim / 1000;
                       const leftoverLength = parseFloat((standardBarLength - (panelCutLength * (p.qty % 4 || 1))).toFixed(3));
 
@@ -6103,7 +6110,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-semibold bg-slate-50 p-4 rounded-2xl border border-slate-100">
                 <div>
                   <span className="text-[9px] uppercase font-bold text-slate-400 block">Std Bar Length</span>
-                  <span className="text-slate-800">5487.0 mm</span>
+                  <span className="text-slate-800">{activeStockBarMm.toFixed(1)} mm</span>
                 </div>
                 <div>
                   <span className="text-[9px] uppercase font-bold text-slate-400 block">Trim / Safety Margin</span>
@@ -6142,7 +6149,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       return (
                         <div key={bIdx} className="space-y-1.5">
                           <div className="flex justify-between items-center text-[10px] font-semibold text-slate-500">
-                            <span>Bar #{bar.bar_index} [5487.0 mm]</span>
+                            <span>Bar #{bar.bar_index} [{activeStockBarMm.toFixed(1)} mm]</span>
                             <span>Remaining Rest: {bar.remaining_length.toFixed(1)} mm</span>
                           </div>
 
@@ -6150,7 +6157,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <div className="relative w-full h-8 bg-slate-150 border border-slate-200 rounded-lg overflow-hidden flex">
                             {/* Trim safety */}
                             <div
-                              style={{ width: `${(10 / 5487) * 100}%` }}
+                              style={{ width: `${(10 / activeStockBarMm) * 100}%` }}
                               className="h-full bg-slate-350 border-r border-slate-400 flex items-center justify-center text-[8px] font-bold text-slate-600 select-none"
                               title="Trim Cut (10mm)"
                             >
@@ -6159,7 +6166,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
                             {/* Cuts */}
                             {bar.cuts.map((cut, cIdx) => {
-                              const cutWidthPct = (cut.length / 5487) * 100;
+                              const cutWidthPct = (cut.length / activeStockBarMm) * 100;
                               const isMiter = opt.code.includes('SP') || opt.code.includes('TB');
 
                               return (
@@ -6167,7 +6174,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                   {cIdx > 0 && (
                                     /* Saw kerf visual line */
                                     <div
-                                      style={{ width: `${(10 / 5487) * 100}%` }}
+                                      style={{ width: `${(10 / activeStockBarMm) * 100}%` }}
                                       className="h-full bg-red-400 border-r border-l border-red-500 flex items-center justify-center text-[7px] text-white font-bold select-none"
                                       title="Blade Waste (10mm)"
                                     >
@@ -6251,7 +6258,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               sumCutPcs += opt.total_cuts;
                               sumReusableMm += opt.reusable_rest_mm;
 
-                              const totalPurchasedMm = opt.total_bars * 5487;
+                              const totalPurchasedMm = opt.total_bars * activeStockBarMm;
                               const usedNetMm = opt.bars.reduce((s, b) => s + b.cuts.reduce((sc, c) => sc + c.length, 0), 0);
                               const wastageMm = totalPurchasedMm - usedNetMm;
                               const wastageKg = (wastageMm / 1000) * opt.weight_per_meter;
@@ -6268,7 +6275,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                   <td className="p-2 text-center text-slate-500 font-semibold">{idx + 1}</td>
                                   <td className="p-2 font-mono font-bold text-slate-800">{opt.code}</td>
                                   <td className="p-2 text-slate-700 text-[10px]">{opt.desc}</td>
-                                  <td className="p-2 text-center font-mono">5487</td>
+                                  <td className="p-2 text-center font-mono">{activeStockBarMm}</td>
                                   <td className="p-2 text-center font-mono">{opt.weight_per_meter.toFixed(3)}</td>
                                   <td className="p-2 text-center font-mono font-semibold">{opt.total_bars}</td>
                                   <td className="p-2 text-center font-mono font-semibold">{opt.total_bars}</td>
@@ -6295,12 +6302,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               <td className="p-2.5 text-center font-mono bg-indigo-50/40 text-indigo-950">{sumWastageMm.toFixed(0)}</td>
                               <td className="p-2.5 text-center font-mono bg-indigo-50/40 text-indigo-950">{sumWastageKg.toFixed(3)}</td>
                               <td className="p-2.5 text-center font-mono bg-indigo-50/40 text-indigo-650">
-                                {((sumWastageMm / (sumOrdered * 5487 || 1)) * 100).toFixed(2)}%
+                                {((sumWastageMm / (sumOrdered * activeStockBarMm || 1)) * 100).toFixed(2)}%
                               </td>
                               <td className="p-2.5 text-center font-mono bg-red-50/40 text-red-950">{sumScrapMm.toFixed(0)}</td>
                               <td className="p-2.5 text-center font-mono bg-red-50/40 text-red-950">{sumScrapKg.toFixed(3)}</td>
                               <td className="p-2.5 text-center font-mono bg-red-50/40 text-red-650">
-                                {((sumScrapMm / (sumOrdered * 5487 || 1)) * 100).toFixed(2)}%
+                                {((sumScrapMm / (sumOrdered * activeStockBarMm || 1)) * 100).toFixed(2)}%
                               </td>
                             </tr>
                           </>
@@ -6378,7 +6385,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       {(report.profiles || []).map((p, idx) => {
                         const weight_per_meter = getProfileWeight(p.code);
                         const totalLengthMtr = parseFloat(((p.dim * p.qty * d.qty) / 1000).toFixed(3));
-                        const barsCount = Math.ceil(totalLengthMtr / 5.487);
+                        const barsCount = Math.ceil(totalLengthMtr / activeStockBarMtr);
                         const totalWeightKg = totalLengthMtr * weight_per_meter;
 
                         return (
@@ -7495,7 +7502,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   </thead>
                   <tbody>
                     {Object.values(profileAggregates).map((pa, idx) => {
-                      const standardBarLength = 5.487;
+                      const standardBarLength = activeStockBarMtr;
                       const totalNetMtr = parseFloat((pa.totalMm / 1000).toFixed(3));
                       const barsCount = Math.ceil(totalNetMtr / standardBarLength);
                       const billingQtyMtr = parseFloat((barsCount * standardBarLength).toFixed(3));
@@ -7520,10 +7527,10 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <td className="p-2.5 text-center font-mono">{Object.values(profileAggregates).reduce((s, p) => s + p.totalCutsQty, 0)} Pcs</td>
                       <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(parseFloat((Object.values(profileAggregates).reduce((s, p) => s + p.totalMm, 0) / 1000).toFixed(3)))}</td>
                       <td className="p-2.5 text-right font-mono text-indigo-700 text-sm">
-                        {Object.values(profileAggregates).reduce((s, pa) => s + Math.ceil((pa.totalMm / 1000) / 5.487), 0)} Bars
+                        {Object.values(profileAggregates).reduce((s, pa) => s + Math.ceil((pa.totalMm / 1000) / activeStockBarMtr), 0)} Bars
                       </td>
                       <td className="p-2.5 text-right font-mono text-indigo-700 text-[10px]">
-                        {mtrToAll(parseFloat((Object.values(profileAggregates).reduce((s, pa) => s + (Math.ceil((pa.totalMm / 1000) / 5.487) * 5.487), 0)).toFixed(3)))}
+                        {mtrToAll(parseFloat((Object.values(profileAggregates).reduce((s, pa) => s + (Math.ceil((pa.totalMm / 1000) / activeStockBarMtr) * activeStockBarMtr), 0)).toFixed(3)))}
                       </td>
                       <td className="p-2.5 text-right font-mono text-slate-700">
                         {Object.values(profileAggregates).reduce((s, pa) => s + ((pa.totalMm / 1000) * getProfileWeight(pa.code)), 0).toFixed(1)} kg
@@ -7551,7 +7558,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   </thead>
                   <tbody>
                     {Object.values(profileAggregates).map((pa, idx) => {
-                      const standardBarLength = 5.487;
+                      const standardBarLength = activeStockBarMtr;
                       const totalNetMtr = parseFloat((pa.totalMm / 1000).toFixed(3));
                       const barsCount = Math.ceil(totalNetMtr / standardBarLength);
                       const totalBilledMtr = barsCount * standardBarLength;
@@ -7583,7 +7590,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-semibold bg-slate-50 p-4 rounded-2xl border border-slate-100">
                 <div>
                   <span className="text-[9px] uppercase font-bold text-slate-400 block">Std Stock Bar Length</span>
-                  <span className="text-slate-800 font-mono">5487.0 mm (18.0 ft)</span>
+                  <span className="text-slate-800 font-mono">{activeStockBarMm.toFixed(1)} mm ({(activeStockBarMm / 304.8).toFixed(1)} ft)</span>
                 </div>
                 <div>
                   <span className="text-[9px] uppercase font-bold text-slate-400 block">End Trim Margin</span>
@@ -7621,14 +7628,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     {opt.bars.map((bar, bIdx) => (
                       <div key={bIdx} className="space-y-1.5">
                         <div className="flex justify-between items-center text-[10px] font-semibold text-slate-500">
-                          <span>Bar #{bar.bar_index} [5487.0 mm]</span>
+                          <span>Bar #{bar.bar_index} [{activeStockBarMm.toFixed(1)} mm]</span>
                           <span>Remaining Offcut: {bar.remaining_length.toFixed(1)} mm</span>
                         </div>
 
                         {/* Graphic Bar diagram */}
                         <div className="relative w-full h-8 bg-slate-150 border border-slate-200 rounded-lg overflow-hidden flex">
                           <div
-                            style={{ width: `${(10 / 5487) * 100}%` }}
+                            style={{ width: `${(10 / activeStockBarMm) * 100}%` }}
                             className="h-full bg-slate-350 border-r border-slate-400 flex items-center justify-center text-[8px] font-bold text-slate-600 select-none"
                             title="Trim Cut (10mm)"
                           >
@@ -7636,14 +7643,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           </div>
 
                           {bar.cuts.map((cut, cIdx) => {
-                            const cutWidthPct = (cut.length / 5487) * 100;
+                            const cutWidthPct = (cut.length / activeStockBarMm) * 100;
                             const isMiter = opt.code.includes('SP') || opt.code.includes('TB');
 
                             return (
                               <React.Fragment key={cIdx}>
                                 {cIdx > 0 && (
                                   <div
-                                    style={{ width: `${(10 / 5487) * 100}%` }}
+                                    style={{ width: `${(10 / activeStockBarMm) * 100}%` }}
                                     className="h-full bg-red-400 border-r border-l border-red-500 flex items-center justify-center text-[7px] text-white font-bold select-none"
                                     title="Blade Waste (10mm)"
                                   >

@@ -123,6 +123,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
     glassDeductionConstant: 90,
     frameDeductionWidthMm: 10,
     frameDeductionHeightMm: 60,
+    defaultBarLengthMm: 4876,
     hardwareList: [],
     profileList: [],
     defaultImageUrl: '',
@@ -437,6 +438,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
       glassDeductionConstant: Number(formState.glassDeductionConstant) || 90,
       frameDeductionWidthMm: Number(formState.frameDeductionWidthMm) || 10,
       frameDeductionHeightMm: Number(formState.frameDeductionHeightMm) || 60,
+      defaultBarLengthMm: Number(formState.defaultBarLengthMm) || 4876,
       hardwareList: formState.hardwareList || [],
       profileList: formState.profileList || [],
       defaultImageUrl: formState.defaultImageUrl || (formState.imageUrls && formState.imageUrls[0]) || '',
@@ -1343,11 +1345,16 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-400 mb-1">Default Bar Length (mm)</label>
-                      <input
-                        type="number"
-                        defaultValue={5487}
+                      <select
+                        value={formState.defaultBarLengthMm || 4876}
+                        onChange={(e) => setFormState({ ...formState, defaultBarLengthMm: Number(e.target.value) })}
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white focus:border-indigo-500 font-mono"
-                      />
+                      >
+                        <option value={3658}>3658 mm (12 ft — NK-11009)</option>
+                        <option value={4876}>4876 mm (16 ft — Nakoda Std)</option>
+                        <option value={5487}>5487 mm (18 ft — Standard)</option>
+                        <option value={6096}>6096 mm (20 ft — Jumbo)</option>
+                      </select>
                     </div>
                   </div>
 
@@ -1523,7 +1530,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
 
                   <div className="bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden divide-y divide-slate-800">
                     {(formState.profileList || []).map((prof, idx) => (
-                      <div key={idx} className="p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-center text-xs">
+                      <div key={idx} className="p-4 grid grid-cols-1 md:grid-cols-8 gap-3 items-center text-xs">
                         <div>
                           <span className="text-[10px] text-slate-500 block">Code</span>
                           <input
@@ -1548,6 +1555,35 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
                               setFormState({ ...formState, profileList: list });
                             }}
                             className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-white"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">Cut Formula</span>
+                          <input
+                            type="text"
+                            placeholder="e.g. W - 80"
+                            value={prof.cutFormula || ''}
+                            onChange={(e) => {
+                              const list = [...(formState.profileList || [])];
+                              list[idx].cutFormula = e.target.value;
+                              setFormState({ ...formState, profileList: list });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 font-mono text-cyan-300"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">Wt/Mtr (kg)</span>
+                          <input
+                            type="number"
+                            step="0.001"
+                            placeholder="0.850"
+                            value={prof.weightKgPerMeter ?? ''}
+                            onChange={(e) => {
+                              const list = [...(formState.profileList || [])];
+                              list[idx].weightKgPerMeter = e.target.value ? Number(e.target.value) : undefined;
+                              setFormState({ ...formState, profileList: list });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 font-mono text-emerald-300"
                           />
                         </div>
                         <div>

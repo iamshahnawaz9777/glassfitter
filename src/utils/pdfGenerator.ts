@@ -185,7 +185,7 @@ export function generateCuttingSheetPDF(data: PDFData) {
     doc.line(12, y + 6, pw - 12, y + 6);
 
     const isFrame = p.category === 'Frame';
-    const angleText = isFrame ? '90° / 90°' : '45° / 135°';
+    const angleText = isFrame ? '90 deg / 90 deg' : '45 deg / 135 deg';
 
     doc.setFont('helvetica', 'normal');
     doc.text(`${idx + 1}`, 14, y + 4.2);
