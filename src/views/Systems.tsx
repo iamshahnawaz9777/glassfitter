@@ -62,6 +62,7 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
   const [selectedTrackFilter, setSelectedTrackFilter] = useState<number | 'all'>('all');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('all');
   const [selectedSeriesFilter, setSelectedSeriesFilter] = useState<'all' | 'synchro' | 'telescopic' | 'doors' | 'windows'>('all');
+  const [selectedSystemIds, setSelectedSystemIds] = useState<string[]>([]);
   
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -366,10 +367,42 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
   const handleDeleteSystem = async (sys: FabricatorSystem) => {
     if (window.confirm(`Are you sure you want to delete system "${sys.name}"?`)) {
       await db.deleteFabricatorSystem(sys.id);
+      setSelectedSystemIds(prev => prev.filter(id => id !== sys.id));
       setSaveSuccessMsg(`Deleted "${sys.name}"`);
       setTimeout(() => setSaveSuccessMsg(null), 3000);
       loadSystems();
     }
+  };
+
+  const toggleSelectSystem = (id: string) => {
+    setSelectedSystemIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllFiltered = () => {
+    const filteredIds = filteredSystems.map(s => s.id);
+    const allSelected = filteredIds.length > 0 && filteredIds.every(id => selectedSystemIds.includes(id));
+    if (allSelected) {
+      setSelectedSystemIds(prev => prev.filter(id => !filteredIds.includes(id)));
+    } else {
+      setSelectedSystemIds(prev => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
+
+  const handleBulkDeleteSystems = async () => {
+    if (selectedSystemIds.length === 0) return;
+    if (!window.confirm(`Are you sure you want to delete ${selectedSystemIds.length} selected system(s)?`)) {
+      return;
+    }
+    const count = selectedSystemIds.length;
+    for (const id of selectedSystemIds) {
+      await db.deleteFabricatorSystem(id);
+    }
+    setSelectedSystemIds([]);
+    setSaveSuccessMsg(`Deleted ${count} system${count > 1 ? 's' : ''} successfully!`);
+    setTimeout(() => setSaveSuccessMsg(null), 3000);
+    loadSystems();
   };
 
   const handleSaveSystem = async (e: React.FormEvent) => {
@@ -933,6 +966,60 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
         </div>
       </div>
 
+      {/* Multi-Select & Bulk Delete Toolbar */}
+      {!loading && filteredSystems.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/70 border border-slate-800 rounded-2xl px-4 py-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleSelectAllFiltered}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer"
+            >
+              <span
+                className={`w-4 h-4 rounded flex items-center justify-center border transition ${
+                  filteredSystems.length > 0 && filteredSystems.every(s => selectedSystemIds.includes(s.id))
+                    ? 'bg-indigo-600 border-indigo-500 text-white'
+                    : 'bg-slate-950 border-slate-600 text-transparent'
+                }`}
+              >
+                <Check className="w-3 h-3" />
+              </span>
+              <span>
+                {filteredSystems.length > 0 && filteredSystems.every(s => selectedSystemIds.includes(s.id))
+                  ? `Deselect All (${filteredSystems.length})`
+                  : `Select All (${filteredSystems.length})`}
+              </span>
+            </button>
+
+            {selectedSystemIds.length > 0 && (
+              <span className="text-xs font-bold text-indigo-300 bg-indigo-500/15 border border-indigo-500/30 px-2.5 py-1 rounded-lg">
+                {selectedSystemIds.length} selected
+              </span>
+            )}
+          </div>
+
+          {selectedSystemIds.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedSystemIds([])}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDeleteSystems}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-600/25 transition cursor-pointer active:scale-95"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedSystemIds.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* System Cards Grid */}
       {loading ? (
         <div className="text-center py-12 text-slate-400">Loading system catalog...</div>
@@ -944,20 +1031,42 @@ export const SystemsView: React.FC<SystemsViewProps> = ({ onSelectSystemForDesig
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredSystems.map((sys) => {
             const isVerified = sys.id === 'sys-telescopic-4516' || sys.id === 'sys-bhopal-3t';
+            const isSelected = selectedSystemIds.includes(sys.id);
 
             return (
               <div
                 key={sys.id}
-                className="bg-slate-900 border border-slate-800 hover:border-indigo-500/50 rounded-3xl p-6 transition-all duration-300 hover:shadow-2xl flex flex-col justify-between group relative overflow-hidden"
+                className={`bg-slate-900 border rounded-3xl p-6 transition-all duration-300 hover:shadow-2xl flex flex-col justify-between group relative overflow-hidden ${
+                  isSelected
+                    ? 'border-rose-500/80 ring-2 ring-rose-500/25 shadow-lg shadow-rose-500/10'
+                    : 'border-slate-800 hover:border-indigo-500/50'
+                }`}
               >
                 <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/5 rounded-full blur-2xl group-hover:bg-indigo-500/10 transition pointer-events-none" />
 
                 <div className="space-y-4">
-                  {/* Status Badge */}
-                  <div className="flex items-center justify-between">
-                    <span className="bg-indigo-500/10 text-indigo-400 text-[10px] font-bold tracking-wider uppercase px-3 py-1 rounded-full border border-indigo-500/20">
-                      {sys.tracks}-Track • {sys.systemType}
-                    </span>
+                  {/* Status Badge & Multi-Select Checkbox */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSelectSystem(sys.id);
+                        }}
+                        title={isSelected ? 'Deselect system' : 'Select system for bulk delete'}
+                        className={`w-5 h-5 rounded-md flex items-center justify-center border transition cursor-pointer shrink-0 ${
+                          isSelected
+                            ? 'bg-rose-600 border-rose-500 text-white shadow-sm'
+                            : 'bg-slate-950 border-slate-600 hover:border-indigo-400 text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="bg-indigo-500/10 text-indigo-400 text-[10px] font-bold tracking-wider uppercase px-3 py-1 rounded-full border border-indigo-500/20">
+                        {sys.tracks}-Track • {sys.systemType}
+                      </span>
+                    </div>
                     {isVerified ? (
                       <span className="bg-emerald-500/10 text-emerald-400 text-[10px] font-bold px-2.5 py-1 rounded-full border border-emerald-500/30 flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3" /> PRODUCTION VERIFIED

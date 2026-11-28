@@ -58,7 +58,8 @@ import {
   ShieldCheck,
   Upload,
   Link,
-  Receipt
+  Receipt,
+  Tag
 } from 'lucide-react';
 import { QuotationMaker } from '../components/QuotationMaker';
 
@@ -92,11 +93,26 @@ interface CustomReport {
   quotation?: { desc: string; basis: string; rate: string; total: number }[];
 }
 
+export interface ProjectReportCustomItem {
+  id: string;
+  name?: string;
+  desc: string;
+  code?: string;
+  dim?: number;
+  angle?: string;
+  qty: number;
+  unit?: string;
+  pos?: string;
+  notes?: string;
+}
+
 interface Project {
   id: string;
   name: string;
   createdAt: string;
   reportImages?: ReportImageItem[];
+  customProfiles?: ProjectReportCustomItem[];
+  customHardware?: ProjectReportCustomItem[];
 }
 
 // Design Data Interface
@@ -126,6 +142,10 @@ export interface Design {
   paneWidthMode?: 'auto' | 'manual';
   customPaneWidths?: number[];
   customReport?: CustomReport;
+  tag?: string;
+  description?: string;
+  remarks?: string;
+  floorLevel?: string;
   x?: number;
   y?: number;
   bendHeight?: number;
@@ -418,6 +438,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isAddingProject, setIsAddingProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState<string>('');
+  const [isEditingProjectReport, setIsEditingProjectReport] = useState<boolean>(false);
 
   // AI Prompt Synthesizer & Toast State
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -622,12 +645,39 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
   // Editor State
   const [editingDesign, setEditingDesign] = useState<Design | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
-  const [activeEditorTab, setActiveEditorTab] = useState<'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'quotation' | 'ai_render' | 'glass_opt'>('profile');
+  const [activeEditorTab, setActiveEditorTab] = useState<'details' | 'profile' | 'glass' | 'colors' | 'hardware' | 'panels' | 'reports' | 'quotation' | 'ai_render' | 'glass_opt'>('details');
   const [isInsideView, setIsInsideView] = useState<boolean>(true);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [panelDisplacement, setPanelDisplacement] = useState<number>(0); // 0 to 100% open
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
   const [sizeUnit, setSizeUnit] = useState<'mm' | 'ft'>('mm');
+
+  // === Multi-unit dimension helpers (mm / inch / feet) for fitter reports ===
+  const mmToAll = (mm: number): string => {
+    if (!mm && mm !== 0) return '0';
+    const inches = mm / 25.4;
+    const feet = Math.floor(inches / 12);
+    const remInches = inches % 12;
+    return `${mm} mm / ${inches.toFixed(2)}" / ${feet}'${remInches.toFixed(1)}"`;
+  };
+  const dimToAll = (dimStr: string): string => {
+    if (!dimStr) return '';
+    const parts = dimStr.toUpperCase().split('X').map(s => parseFloat(s.trim()) || 0);
+    const w = parts[0] || 0;
+    const h = parts[1] || 0;
+    const wIn = w / 25.4; const hIn = h / 25.4;
+    const wFt = Math.floor(wIn / 12); const wRem = wIn % 12;
+    const hFt = Math.floor(hIn / 12); const hRem = hIn % 12;
+    return `${w}×${h} mm / ${wIn.toFixed(2)}"×${hIn.toFixed(2)}" / ${wFt}'${wRem.toFixed(1)}"×${hFt}'${hRem.toFixed(1)}"`;
+  };
+  const mtrToAll = (mtr: number): string => {
+    if (!mtr && mtr !== 0) return '0';
+    const mm = Math.round(mtr * 1000);
+    const inches = mm / 25.4;
+    const feet = Math.floor(inches / 12);
+    const remInches = inches % 12;
+    return `${mm} mm / ${inches.toFixed(2)}" / ${feet}'${remInches.toFixed(1)}"`;
+  };
   const [cadViewMode, setCadViewMode] = useState<'2d' | '3d_iso' | '3d_section' | '3d_realistic' | '3d_wall'>('2d');
   const is3DView = cadViewMode !== '2d';
   const [rotation, setRotation] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -1405,6 +1455,106 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     }
   };
 
+  const handleRenameProject = (id: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setEditingProjectId(null);
+      return;
+    }
+    const updated = projects.map(p => p.id === id ? { ...p, name: trimmed } : p);
+    saveProjectsToStorage(updated);
+    setEditingProjectId(null);
+    setEditingProjectName('');
+    showToast(`✨ Project renamed to "${trimmed}"`);
+  };
+
+  const handleUpdateDesignInProject = (designId: string, changes: Partial<Design>) => {
+    const updated = designs.map(d => {
+      if (d.id !== designId) return d;
+      let upd = { ...d, ...changes };
+      if (changes.width !== undefined || changes.height !== undefined || changes.depth !== undefined) {
+        delete upd.customReport;
+      }
+      return upd;
+    });
+    saveDesignsToStorage(updated);
+    if (editingDesign && editingDesign.id === designId) {
+      setEditingDesign(prev => prev ? { ...prev, ...changes } : null);
+    }
+  };
+
+  const handleAddProjectCustomProfile = (projId: string) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const newItem: ProjectReportCustomItem = {
+      id: `cprof-${Date.now()}`,
+      desc: 'SLD TOP TRACK 35MM X 46MM',
+      code: 'APTS-T1',
+      dim: 2400,
+      angle: '90° 90°',
+      qty: 2,
+      unit: 'Pcs',
+      pos: 'W'
+    };
+    const existing = targetProj.customProfiles || [];
+    const updated = projects.map(p => p.id === targetProj.id ? { ...p, customProfiles: [...existing, newItem] } : p);
+    saveProjectsToStorage(updated);
+    showToast('✨ Added new profile row to project report');
+  };
+
+  const handleUpdateProjectCustomProfile = (projId: string, itemId: string, changes: Partial<ProjectReportCustomItem>) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const existing = targetProj.customProfiles || [];
+    const updatedList = existing.map(item => item.id === itemId ? { ...item, ...changes } : item);
+    const updatedProjs = projects.map(p => p.id === targetProj.id ? { ...p, customProfiles: updatedList } : p);
+    saveProjectsToStorage(updatedProjs);
+  };
+
+  const handleDeleteProjectCustomProfile = (projId: string, itemId: string) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const existing = targetProj.customProfiles || [];
+    const updatedList = existing.filter(item => item.id !== itemId);
+    const updatedProjs = projects.map(p => p.id === targetProj.id ? { ...p, customProfiles: updatedList } : p);
+    saveProjectsToStorage(updatedProjs);
+  };
+
+  const handleAddProjectCustomHardware = (projId: string) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const newItem: ProjectReportCustomItem = {
+      id: `chw-${Date.now()}`,
+      desc: 'Heavy Duty Tandem Bearing Rollers',
+      code: 'HW-ROL-01',
+      qty: 4,
+      unit: 'Pcs',
+      notes: 'Custom Hardware'
+    };
+    const existing = targetProj.customHardware || [];
+    const updated = projects.map(p => p.id === targetProj.id ? { ...p, customHardware: [...existing, newItem] } : p);
+    saveProjectsToStorage(updated);
+    showToast('✨ Added new hardware row to project report');
+  };
+
+  const handleUpdateProjectCustomHardware = (projId: string, itemId: string, changes: Partial<ProjectReportCustomItem>) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const existing = targetProj.customHardware || [];
+    const updatedList = existing.map(item => item.id === itemId ? { ...item, ...changes } : item);
+    const updatedProjs = projects.map(p => p.id === targetProj.id ? { ...p, customHardware: updatedList } : p);
+    saveProjectsToStorage(updatedProjs);
+  };
+
+  const handleDeleteProjectCustomHardware = (projId: string, itemId: string) => {
+    const targetProj = projects.find(p => p.id === projId) || projects[0];
+    if (!targetProj) return;
+    const existing = targetProj.customHardware || [];
+    const updatedList = existing.filter(item => item.id !== itemId);
+    const updatedProjs = projects.map(p => p.id === targetProj.id ? { ...p, customHardware: updatedList } : p);
+    saveProjectsToStorage(updatedProjs);
+  };
+
   const handleSelectProject = (id: string) => {
     setSelectedProjectId(id);
     localStorage.setItem(storageSelectedProjKey, id);
@@ -1591,6 +1741,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const newHeight = matched.defaultHeightMm || (matched.systemType === 'Sliding Door' ? 2100 : 1200);
     const newType: 'door' | 'window' = matched.systemType === 'Sliding Door' ? 'door' : 'window';
 
+    // Auto-detect series dimension (e.g. 35mm, 30mm, 27mm, 50mm) from system name or brand
+    const seriesMmMatch = (matched.name + ' ' + (matched.seriesBrand || '')).match(/(\d+)\s*mm/i);
+    const systemDepth = seriesMmMatch ? parseInt(seriesMmMatch[1]) : (matched.tracks >= 3 ? 50 : 35);
+    const systemProfileWidth = seriesMmMatch ? parseInt(seriesMmMatch[1]) : (matched.tracks >= 3 ? 50 : 30);
+
     const current = targetDesign || editingDesign;
     if (current) {
       const updatedProps: Partial<Design> = {
@@ -1602,11 +1757,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         type: newType,
         width: newWidth,
         height: newHeight,
-        depth: matched.tracks >= 3 ? 50 : 40,
-        profileWidth: matched.tracks >= 3 ? 50 : 30,
+        depth: systemDepth,
+        profileWidth: systemProfileWidth,
         paneWidthMode: 'auto',
         customPaneWidths: undefined,
         panelConfigs: undefined,
+        customReport: undefined,
         seriesList: [matched.name]
       };
 
@@ -1630,6 +1786,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     const initialType: 'door' | 'window' = sys ? (sys.systemType === 'Sliding Door' ? 'door' : 'window') : (isAiMode ? 'window' : 'door');
     const initialTracks = sys?.tracks || (isAiMode ? 3 : 2);
 
+    // Auto-detect series dimension (e.g. 35mm, 30mm, 27mm, 50mm) from active system
+    const sysMmMatch = sys ? (sys.name + ' ' + (sys.seriesBrand || '')).match(/(\d+)\s*mm/i) : null;
+    const initialDepth = sysMmMatch ? parseInt(sysMmMatch[1]) : (initialTracks >= 3 ? 50 : 35);
+    const initialProfileWidth = sysMmMatch ? parseInt(sysMmMatch[1]) : (initialTracks >= 3 ? 50 : 30);
+
     let preset: Design['preset'] = 'sliding-2';
     const nameLower = sys ? (sys.name + ' ' + (sys.seriesBrand || '')).toLowerCase() : '';
     if (initialTracks === 1) preset = 'fixed-1';
@@ -1652,8 +1813,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       glass: isAiMode ? '5 MM BLACK GLASS' : '8 MM CLEAR TOUGHENED',
       width: initialWidth,
       height: initialHeight,
-      depth: initialTracks >= 3 ? 50 : 40,
-      profileWidth: initialTracks >= 3 ? 50 : 30,
+      depth: initialDepth,
+      profileWidth: initialProfileWidth,
       color: isAiMode ? '#0f172a' : '#1e293b',
       colorName: isAiMode ? 'Midnight Obsidian' : 'Charcoal',
       floorAperture: 900,
@@ -1672,7 +1833,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     if (isAiMode) {
       setActiveEditorTab('ai_render');
     } else {
-      setActiveEditorTab('profile');
+      setActiveEditorTab('details');
     }
   };
 
@@ -1977,6 +2138,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           scaledWidths[0] = Math.max(100, scaledWidths[0] + diff);
         }
         updated.customPaneWidths = scaledWidths;
+      }
+
+      // Reset cached report if system specifications or hardware details change
+      if ('fabricatorSystemId' in changes || 'series' in changes || 'depth' in changes || 'profileWidth' in changes || 'customHardware' in changes) {
+        delete updated.customReport;
       }
 
       // If tracks count changes, make sure all panels sit on valid tracks
@@ -3780,7 +3946,33 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       });
     }
 
-    if (d.customReport && d.customReport.profiles && d.customReport.profiles.length > 0) {
+    // Active Fabricator System synchronization
+    const activeSys = fabricatorSystems.find(s => s.id === d.fabricatorSystemId)
+      || fabricatorSystems.find(s => s.name.toLowerCase() === d.series?.toLowerCase() || (s.seriesBrand && s.seriesBrand.toLowerCase() === d.series?.toLowerCase()))
+      || (selectedFabricatorSystem?.id === d.fabricatorSystemId ? selectedFabricatorSystem : null)
+      || selectedFabricatorSystem;
+
+    // Detect system thickness/breadth (e.g. 35mm, 30mm, 27mm, 50mm) from system name or profile list
+    const allSysText = `${activeSys?.name || ''} ${activeSys?.seriesBrand || ''} ${d.series || ''} ${(activeSys?.profileList || []).map(p => p.profileName + ' ' + p.profileCode).join(' ')}`;
+    const mmMatch = allSysText.match(/(\d+)\s*mm/i);
+    const detectedSysMm = mmMatch ? parseInt(mmMatch[1]) : null;
+
+    // Determine effective profile depth (e.g. 35mm). If system specifies 35mm or user explicitly set depth, use it
+    let effectiveDepth = d.depth || 35;
+    if (detectedSysMm && (d.depth === 40 || !d.depth || detectedSysMm === 35)) {
+      effectiveDepth = detectedSysMm;
+    } else if (d.depth) {
+      effectiveDepth = d.depth;
+    }
+
+    // Detect if existing customReport is stale (e.g. has 40mm when active system is 35mm, or hardware list doesn't match Hardware tab)
+    const isCustomReportStale = d.customReport && (
+      (d.customReport.profiles && d.customReport.profiles.some(p => p.desc.includes('40MM') && effectiveDepth !== 40)) ||
+      (d.customHardware && d.customHardware.length > 0 && !(d.customReport.hardware || []).some(h => (d.customHardware || []).some(ch => ch.name.toLowerCase() === h.desc.toLowerCase()))) ||
+      (activeSys?.hardwareList && activeSys.hardwareList.length > 0 && !(d.customReport.hardware || []).some(h => (activeSys?.hardwareList || []).some(sh => sh.itemName.toLowerCase() === h.desc.toLowerCase())))
+    );
+
+    if (d.customReport && d.customReport.profiles && d.customReport.profiles.length > 0 && !isCustomReportStale) {
       return {
         ...d.customReport,
         quotation: d.customReport.quotation || defaultQuotation
@@ -3798,53 +3990,138 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       'Area': `${areaSqM.toFixed(2)} Sqmt / ${areaSqFt.toFixed(2)} Sqft`
     };
 
-    const profiles = [
-      {
-        desc: `SLD TOP TRACK ${d.depth}MM X 46MM TELESCOPIC`,
-        code: 'APTS-T1',
-        dim: d.width,
-        angle: '90° 90°',
-        qty: d.tracks,
-        unit: 'Pcs',
-        pos: 'W'
-      },
-      ...paneWidths.map((pw, i) => ({
-        desc: `SLD SASH TOP AND BOTTOM ${d.depth}MM X 28MM`,
-        code: 'APTS-TB-4516',
-        dim: pw - (tL + tR) + 24,
-        angle: '45° 135°',
-        qty: 2,
-        unit: 'Pcs',
-        pos: `S${i + 1}`
-      })),
-      {
-        desc: `SLD SASH VERTICAL ${d.depth}MM X 16MM`,
-        code: 'APTS-SP-4516',
-        dim: d.height - (tT + tB) + 24,
-        angle: '45° 135°',
-        qty: paneWidths.length * 2,
-        unit: 'Pcs',
-        pos: 'H'
-      },
-      {
-        desc: `TOP TRACK CONCEALER 21MM X 6.3MM`,
-        code: 'APTS-1411',
-        dim: d.width,
-        angle: '90° 90°',
-        qty: d.tracks * 2 - 2,
-        unit: 'Pcs',
-        pos: 'W'
-      },
-      {
-        desc: `SLD TRACK COVER 12.6MM X 84.5MM`,
-        code: 'APTS-TC-T1',
-        dim: d.width,
-        angle: '90° 90°',
-        qty: Math.max(1, d.tracks - 1),
-        unit: 'Pcs',
-        pos: 'W'
-      }
-    ];
+    // Calculate shutter dimensions using fabricator system engine if available
+    const calc = activeSys ? runFabricatorSystemEngine(d.width, d.height, true, activeSys) : null;
+    const shutterW = calc && calc.success && calc.shutterWidth > 0 
+      ? calc.shutterWidth 
+      : (paneWidths[0] ? paneWidths[0] - (tL + tR) + 24 : Math.round((d.width + 30) / Math.max(1, d.tracks)));
+    const shutterH = calc && calc.success && calc.shutterHeight > 0 
+      ? calc.shutterHeight 
+      : (d.height - (tT + tB) + 24);
+
+    // Build profiles matching the Profile Specifications tab
+    let profiles: { desc: string; code: string; dim: number; angle: string; qty: number; unit: string; pos: string }[] = [];
+
+    if (activeSys?.profileList && activeSys.profileList.length > 0) {
+      profiles = activeSys.profileList.map((prof, idx) => {
+        const cat = (prof.category || '').toLowerCase();
+        const nameLower = (prof.profileName || '').toLowerCase();
+        const codeLower = (prof.profileCode || '').toLowerCase();
+
+        let dim = d.width;
+        let angle = '90° 90°';
+        let qty = prof.piecesPerWindow || 2;
+        let pos = 'W';
+
+        if (cat === 'frame' || nameLower.includes('track') || nameLower.includes('frame') || nameLower.includes('base') || nameLower.includes('subframe') || nameLower.includes('header')) {
+          if (nameLower.includes('vertical') || nameLower.includes('jamb') || nameLower.includes('side') || nameLower.includes('height')) {
+            dim = d.height;
+            pos = 'H';
+            qty = prof.piecesPerWindow || 2;
+          } else {
+            dim = d.width;
+            pos = 'W';
+            qty = prof.piecesPerWindow || d.tracks;
+          }
+          angle = '90° 90°';
+        } else if (cat === 'shutter' || nameLower.includes('sash') || nameLower.includes('shutter') || nameLower.includes('stile') || nameLower.includes('rail')) {
+          if (nameLower.includes('vertical') || nameLower.includes('stile') || codeLower.includes('sp')) {
+            dim = shutterH;
+            pos = 'H';
+            angle = '45° 135°';
+            qty = prof.piecesPerWindow || (paneWidths.length * 2);
+          } else if (nameLower.includes('top') || nameLower.includes('bottom') || nameLower.includes('rail') || codeLower.includes('tb')) {
+            dim = shutterW;
+            pos = 'TB';
+            angle = '45° 135°';
+            qty = prof.piecesPerWindow || (paneWidths.length * 2);
+          } else {
+            dim = shutterW;
+            pos = 'Sash';
+            angle = '45° 135°';
+            qty = prof.piecesPerWindow || (paneWidths.length * 2);
+          }
+        } else if (cat === 'interlock' || nameLower.includes('interlock')) {
+          dim = shutterH;
+          pos = 'INT';
+          angle = '90° 90°';
+          qty = prof.piecesPerWindow || Math.max(1, (paneWidths.length - 1) * 2);
+        } else if (cat === 'clip' || cat === 'accessory' || nameLower.includes('cover') || nameLower.includes('concealer')) {
+          dim = d.width;
+          pos = 'W';
+          angle = '90° 90°';
+          qty = prof.piecesPerWindow || Math.max(1, d.tracks - 1);
+        } else {
+          dim = shutterH > 0 ? shutterH : d.height;
+          pos = 'SEC';
+          angle = '90° 90°';
+          qty = prof.piecesPerWindow || 2;
+        }
+
+        let desc = prof.profileName || prof.profileCode;
+        if (!desc.toUpperCase().includes(`${effectiveDepth}MM`)) {
+          desc = `${desc} (${effectiveDepth}MM)`;
+        }
+
+        return {
+          desc,
+          code: prof.profileCode || `PROF-${idx + 1}`,
+          dim: Math.round(dim),
+          angle,
+          qty,
+          unit: 'Pcs',
+          pos
+        };
+      });
+    } else {
+      profiles = [
+        {
+          desc: `SLD TOP TRACK ${effectiveDepth}MM X 46MM TELESCOPIC`,
+          code: 'APTS-T1',
+          dim: d.width,
+          angle: '90° 90°',
+          qty: d.tracks,
+          unit: 'Pcs',
+          pos: 'W'
+        },
+        ...paneWidths.map((pw, i) => ({
+          desc: `SLD SASH TOP AND BOTTOM ${effectiveDepth}MM X 28MM`,
+          code: 'APTS-TB-4516',
+          dim: pw - (tL + tR) + 24,
+          angle: '45° 135°',
+          qty: 2,
+          unit: 'Pcs',
+          pos: `S${i + 1}`
+        })),
+        {
+          desc: `SLD SASH VERTICAL ${effectiveDepth}MM X 16MM`,
+          code: 'APTS-SP-4516',
+          dim: d.height - (tT + tB) + 24,
+          angle: '45° 135°',
+          qty: paneWidths.length * 2,
+          unit: 'Pcs',
+          pos: 'H'
+        },
+        {
+          desc: `TOP TRACK CONCEALER ${effectiveDepth}MM X 6.3MM`,
+          code: 'APTS-1411',
+          dim: d.width,
+          angle: '90° 90°',
+          qty: d.tracks * 2 - 2,
+          unit: 'Pcs',
+          pos: 'W'
+        },
+        {
+          desc: `SLD TRACK COVER 12.6MM X 84.5MM`,
+          code: 'APTS-TC-T1',
+          dim: d.width,
+          angle: '90° 90°',
+          qty: Math.max(1, d.tracks - 1),
+          unit: 'Pcs',
+          pos: 'W'
+        }
+      ];
+    }
 
     // Count custom handles from panel configurations
     const pConfigs = d.panelConfigs || [];
@@ -3881,52 +4158,93 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       }
     });
 
-    // If no configs or empty, default to a standard D-Handle on S1 (if not fixed-1)
-    if (Object.keys(handleCounts).length === 0 && d.preset !== 'fixed-1') {
-      handleCounts['APHW-SH-01'] = {
-        desc: 'DOOR HANDLE WITH INTERLOCK PULL',
-        code: 'APHW-SH-01',
-        qty: 1,
-        posList: ['S1']
-      };
-    }
-
     const dynamicHandles = Object.values(handleCounts).map(h => ({
       desc: h.desc,
       code: h.code,
       dim: h.desc.includes('300MM') ? '300mm' : '-',
-      qty: h.qty,
+      qty: h.qty * (d.qty || 1),
       unit: 'Pcs',
       pos: h.posList.join(', ')
     }));
 
-    const hardware = [
-      ...dynamicHandles,
-      {
-        desc: 'TELESCOPIC SLIDING ACCESSORIES SET',
-        code: 'APHW-TLS-1+3',
-        dim: '-',
-        qty: 1,
-        unit: 'Set',
-        pos: '-'
-      },
-      ...paneWidths.map((pw, i) => ({
-        desc: `GASKET FOR GLASS ${d.depth}MM`,
-        code: 'APHW-GASKET-PLASTIC',
-        dim: `${Math.round(((pw - (tL + tR) + 20) * 2 + (d.height - (tT + tB) + 20) * 2) / 1000)} Mtr`,
-        qty: 1,
-        unit: 'Pcs',
-        pos: `S${i + 1}`
-      })),
-      {
-        desc: 'L JOINTER CONNECTORS',
-        code: 'APHW-LJ-90-4516B',
-        dim: '-',
-        qty: paneWidths.length * 4,
-        unit: 'Pcs',
-        pos: '-'
+    // 1. Manually added hardware from Hardware Details & Specifications tab
+    const manualHardware = (d.customHardware || []).map((item, idx) => ({
+      desc: item.name,
+      code: `HW-MAN-${idx + 1}`,
+      dim: item.notes || '-',
+      qty: (item.qty || 1) * (d.qty || 1),
+      unit: 'Pcs',
+      pos: item.type || 'Custom Hardware'
+    }));
+
+    // 2. System preset hardware from active fabricator system (shown on Hardware Details tab)
+    const systemHardware = (activeSys?.hardwareList || []).map((hw, idx) => ({
+      desc: hw.itemName,
+      code: (hw.hardwareId || `HW-SYS-${idx + 1}`).toUpperCase(),
+      dim: hw.notes || '-',
+      qty: (hw.quantityPerUnit || 1) * (d.qty || 1),
+      unit: hw.unit || 'Pcs',
+      pos: 'System Hardware'
+    }));
+
+    // Assemble complete hardware list matching Hardware Details & Specifications tab
+    const hardware: { desc: string; code: string; dim: string; qty: number; unit: string; pos: string }[] = [];
+
+    // Always include manually added items from Hardware tab
+    hardware.push(...manualHardware);
+
+    // If system has preset hardware items, include them
+    if (systemHardware.length > 0) {
+      // Include dynamic handles if system hardware doesn't already have handles
+      const hasSystemHandle = systemHardware.some(h => 
+        h.desc.toLowerCase().includes('handle') || h.desc.toLowerCase().includes('pull') || h.desc.toLowerCase().includes('lock')
+      );
+      if (!hasSystemHandle && dynamicHandles.length > 0) {
+        hardware.push(...dynamicHandles);
       }
-    ];
+      hardware.push(...systemHardware);
+    } else {
+      // If neither custom nor system hardware, add dynamic handles and fallback items
+      if (dynamicHandles.length > 0) {
+        hardware.push(...dynamicHandles);
+      } else if (d.preset !== 'fixed-1') {
+        hardware.push({
+          desc: 'DOOR HANDLE WITH INTERLOCK PULL',
+          code: 'APHW-SH-01',
+          dim: '300mm',
+          qty: 1 * (d.qty || 1),
+          unit: 'Pcs',
+          pos: 'S1'
+        });
+      }
+
+      hardware.push(
+        {
+          desc: `${d.preset.includes('telescopic') ? 'TELESCOPIC' : 'SLIDING'} SLIDING ACCESSORIES SET`,
+          code: 'APHW-TLS-1+3',
+          dim: '-',
+          qty: 1 * (d.qty || 1),
+          unit: 'Set',
+          pos: '-'
+        },
+        ...paneWidths.map((pw, i) => ({
+          desc: `GASKET FOR GLASS ${effectiveDepth}MM`,
+          code: 'APHW-GASKET-PLASTIC',
+          dim: `${Math.round(((pw - (tL + tR) + 20) * 2 + (d.height - (tT + tB) + 20) * 2) / 1000)} Mtr`,
+          qty: 1 * (d.qty || 1),
+          unit: 'Pcs',
+          pos: `S${i + 1}`
+        })),
+        {
+          desc: 'L JOINTER CONNECTORS',
+          code: 'APHW-LJ-90-4516B',
+          dim: '-',
+          qty: paneWidths.length * 4 * (d.qty || 1),
+          unit: 'Pcs',
+          pos: '-'
+        }
+      );
+    }
 
     const glazing = paneWidths.map((pw, i) => {
       const gW = pw - (tL + tR) + 20;
@@ -5335,7 +5653,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </tr>
                 <tr className="border-b border-slate-200">
                   <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Dimension</td>
-                  <td className="p-1.5 font-mono text-slate-900">W = {d.width.toFixed(2)}; H = {d.height.toFixed(2)}</td>
+                  <td className="p-1.5 font-mono text-slate-900 text-[10px]">W = {mmToAll(d.width)};  H = {mmToAll(d.height)}</td>
                 </tr>
                 <tr className="border-b border-slate-200">
                   <td className="p-1.5 font-bold text-slate-700 bg-slate-50 border-r border-slate-200">Quantity</td>
@@ -5535,7 +5853,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   <th className="p-2 border-r border-slate-300 w-[5%]"></th>
                   <th className="p-2 border-r border-slate-300 w-[34%]">Description</th>
                   <th className="p-2 border-r border-slate-300 w-[18%]">Item Code</th>
-                  <th className="p-2 text-right border-r border-slate-300 w-[15%]">Dimension (mm)</th>
+                  <th className="p-2 text-right border-r border-slate-300 w-[15%]">Dimension (mm / inch / feet)</th>
                   <th className="p-2 text-center border-r border-slate-300 w-[12%]">Cut Angle</th>
                   <th className="p-2 text-center border-r border-slate-300 w-[8%]">Qty</th>
                   <th className="p-2 text-center w-[8%]">Position</th>
@@ -5574,7 +5892,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           className="w-16 bg-slate-50 border border-slate-300 rounded text-right px-1"
                         />
                       ) : (
-                        p.dim
+                        mmToAll(p.dim)
                       )}
                     </td>
                     <td className="p-2 border-r border-slate-200 text-center font-mono text-slate-600 text-[10px]">{p.angle || '90° 90°'}</td>
@@ -5678,7 +5996,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           className="w-28 bg-slate-50 border border-slate-300 rounded text-right px-1"
                         />
                       ) : (
-                        g.dim
+                        dimToAll(g.dim)
                       )}
                     </td>
                     <td className="p-2 border-r border-slate-200 text-center text-slate-400 text-[10px]">-</td>
@@ -5701,9 +6019,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <th className="p-2.5">Profile Name</th>
                       <th className="p-2.5">Code</th>
                       <th className="p-2.5">Color</th>
-                      <th className="p-2.5 text-right">Standard length (Mtr.)</th>
+                      <th className="p-2.5 text-right">Standard length (mm / inch / feet)</th>
                       <th className="p-2.5 text-right">Pcs needed</th>
-                      <th className="p-2.5 text-right">Billing Qty (Mtr.)</th>
+                      <th className="p-2.5 text-right">Billing Qty (mm / inch / feet)</th>
                       <th className="p-2.5 text-right">Order Pcs</th>
                     </tr>
                   </thead>
@@ -5719,9 +6037,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
                           <td className="p-2.5 font-mono text-slate-500">{p.code}</td>
                           <td className="p-2.5 text-slate-650 uppercase font-medium">{d.colorName}</td>
-                          <td className="p-2.5 text-right font-mono">{standardBarLength}</td>
+                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(standardBarLength)}</td>
                           <td className="p-2.5 text-right font-mono font-semibold">{barsCount}</td>
-                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{billingQtyMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px]">{mtrToAll(billingQtyMtr)}</td>
                           <td className="p-2.5 text-right font-mono font-semibold">{barsCount} Pcs</td>
                         </tr>
                       );
@@ -5740,9 +6058,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                       <th className="p-2.5">Profile Name</th>
                       <th className="p-2.5">Code</th>
-                      <th className="p-2.5 text-right">Offcut length (Mtr.)</th>
+                      <th className="p-2.5 text-right">Offcut length (mm / inch / feet)</th>
                       <th className="p-2.5 text-right">Pieces</th>
-                      <th className="p-2.5 text-right">Billing Qty</th>
+                      <th className="p-2.5 text-right">Billing Qty (mm / inch / feet)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -5755,9 +6073,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-semibold text-slate-800">{p.desc}</td>
                           <td className="p-2.5 font-mono text-slate-500">{p.code}</td>
-                          <td className="p-2.5 text-right font-mono text-red-500 font-bold">{leftoverLength > 0 ? leftoverLength : 0.85} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-red-500 font-bold text-[10px]">{mtrToAll(leftoverLength > 0 ? leftoverLength : 0.85)}</td>
                           <td className="p-2.5 text-right font-mono">{p.qty}</td>
-                          <td className="p-2.5 text-right font-mono">{parseFloat((leftoverLength * p.qty).toFixed(2))} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(parseFloat((leftoverLength * p.qty).toFixed(2)))}</td>
                         </tr>
                       );
                     })}
@@ -5854,6 +6172,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                   >
                                     <span>{cut.length}mm</span>
                                     <span className="text-[7px] text-indigo-500 uppercase tracking-tight">{cut.label}</span>
+                                    <span className="text-[6px] text-slate-400">{(cut.length / 25.4).toFixed(1)}"</span>
                                   </div>
                                 </React.Fragment>
                               );
@@ -5867,7 +6186,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 : 'bg-amber-100 text-amber-700'
                                 }`}
                             >
-                              {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm
+                              {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm ({(bar.remaining_length / 25.4).toFixed(1)}")
                             </div>
                           </div>
                         </div>
@@ -6038,7 +6357,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <th className="p-2.5">Code</th>
                         <th className="p-2.5">Description</th>
                         <th className="p-2.5">Finish/Color</th>
-                        <th className="p-2.5 text-right">Cut Length</th>
+                        <th className="p-2.5 text-right">Cut Length (mm / inch / feet)</th>
                         <th className="p-2.5 text-right">Cut Qty</th>
                         <th className="p-2.5 text-right">Std Bars (Order)</th>
                         <th className="p-2.5 text-right">Total Weight</th>
@@ -6056,7 +6375,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                             <td className="p-2.5 font-mono text-slate-800 font-bold">{p.code}</td>
                             <td className="p-2.5 text-slate-700">{p.desc}</td>
                             <td className="p-2.5 text-slate-550 uppercase text-[10px] font-bold">{d.colorName}</td>
-                            <td className="p-2.5 text-right font-mono">{p.dim} mm</td>
+                            <td className="p-2.5 text-right font-mono text-[10px]">{mmToAll(p.dim)}</td>
                             <td className="p-2.5 text-right font-mono font-semibold">{p.qty * d.qty} Pcs</td>
                             <td className="p-2.5 text-right font-mono font-bold text-indigo-650">{barsCount} Bars</td>
                             <td className="p-2.5 text-right font-mono font-semibold">{totalWeightKg.toFixed(2)} Kg</td>
@@ -6079,7 +6398,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                         <th className="p-2.5">Pane Ref</th>
                         <th className="p-2.5">Glass Specification</th>
-                        <th className="p-2.5 text-right">Pane Dimension (W × H)</th>
+                        <th className="p-2.5 text-right">Pane Dimension (mm / inch / feet)</th>
                         <th className="p-2.5 text-right">Glazing Qty</th>
                         <th className="p-2.5 text-right">Pane Weight (Est)</th>
                         <th className="p-2.5 text-right">Total Weight</th>
@@ -6103,7 +6422,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50 font-medium">
                             <td className="p-2.5 font-bold text-indigo-750 bg-indigo-50/20">{g.pos}</td>
                             <td className="p-2.5 text-slate-800 font-semibold">{g.desc}</td>
-                            <td className="p-2.5 text-right font-mono font-bold text-indigo-650">{g.dim} mm</td>
+                            <td className="p-2.5 text-right font-mono font-bold text-indigo-650 text-[10px]">{dimToAll(g.dim)}</td>
                             <td className="p-2.5 text-right font-mono font-semibold">{g.qty * d.qty} Pcs</td>
                             <td className="p-2.5 text-right font-mono">{paneWeight.toFixed(1)} Kg</td>
                             <td className="p-2.5 text-right font-mono font-bold">{totalPaneWeight.toFixed(1)} Kg</td>
@@ -6339,6 +6658,17 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         });
       });
     });
+    // Include custom project-level profiles in allProjectProfiles
+    (safeProject.customProfiles || []).forEach(cp => {
+      allProjectProfiles.push({
+        desc: cp.desc,
+        code: cp.code || 'CUSTOM',
+        dim: cp.dim || 0,
+        qty: cp.qty || 1,
+        angle: cp.angle || '90°/90°',
+        pos: `Custom Profile (${cp.pos || 'Extra'})`
+      });
+    });
 
     // Profile weights helper (uses component-level getProfileWeight)
 
@@ -6364,6 +6694,28 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           designName: design.name,
           pos: p.pos || 'Cut'
         });
+      });
+    });
+    // Include custom project-level profiles in profileAggregates
+    (safeProject.customProfiles || []).forEach(cp => {
+      const codeKey = cp.code || 'CUSTOM';
+      if (!profileAggregates[codeKey]) {
+        profileAggregates[codeKey] = {
+          desc: cp.desc,
+          code: codeKey,
+          totalCutsQty: 0,
+          totalMm: 0,
+          cuts: []
+        };
+      }
+      const qty = cp.qty || 1;
+      profileAggregates[codeKey].totalCutsQty += qty;
+      profileAggregates[codeKey].totalMm += ((cp.dim || 0) * qty);
+      profileAggregates[codeKey].cuts.push({
+        dim: cp.dim || 0,
+        qty: qty,
+        designName: 'Custom Profile Entry',
+        pos: cp.pos || 'Project Custom'
       });
     });
 
@@ -6405,6 +6757,25 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           designName: design.name,
           qty
         });
+      });
+    });
+    // Include custom project-level hardware in hardwareAggregates
+    (safeProject.customHardware || []).forEach(ch => {
+      const key = ch.name;
+      if (!hardwareAggregates[key]) {
+        hardwareAggregates[key] = {
+          name: ch.name,
+          qty: 0,
+          unit: ch.unit || 'Pcs',
+          notes: ch.code || 'CUSTOM',
+          usages: []
+        };
+      }
+      const qty = ch.qty || 1;
+      hardwareAggregates[key].qty += qty;
+      hardwareAggregates[key].usages.push({
+        designName: 'Project Master Checklist',
+        qty
       });
     });
 
@@ -6527,11 +6898,71 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           </div>
         </div>
 
+        {/* Master Report Interactive Edit Bar (Hidden on print) */}
+        <div className="no-print bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsEditingProjectReport(!isEditingProjectReport)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                isEditingProjectReport
+                  ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 ring-2 ring-amber-400/50'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+            >
+              {isEditingProjectReport ? <Check className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+              <span>{isEditingProjectReport ? 'Done Editing Report' : 'Edit Report & Add Rows'}</span>
+            </button>
+            <span className="text-[11px] text-slate-500 font-medium">
+              {isEditingProjectReport
+                ? '✏️ Edit Mode Active: Edit spellings/values directly in the tables below or add custom profile & hardware rows.'
+                : 'Locked for print. Click "Edit Report & Add Rows" to change text/spellings or insert new rows.'}
+            </span>
+          </div>
+          {isEditingProjectReport && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleAddProjectCustomProfile(safeProject.id)}
+                className="px-2.5 py-1 bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-xs"
+                title="Add a custom aluminum profile row to project"
+              >
+                <Plus className="w-3 h-3" />
+                <span>+ Profile Row</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddProjectCustomHardware(safeProject.id)}
+                className="px-2.5 py-1 bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-xs"
+                title="Add a custom hardware or accessory row to project"
+              >
+                <Plus className="w-3 h-3" />
+                <span>+ Hardware Item</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* 2. Project info summary */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
           <div>
             <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Name</span>
-            <span className="text-xs font-bold text-slate-800">{safeProject.name}</span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-800">{safeProject.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const newN = prompt('Enter new project name:', safeProject.name);
+                  if (newN && newN.trim()) {
+                    handleRenameProject(safeProject.id, newN.trim());
+                  }
+                }}
+                className="no-print p-0.5 text-slate-400 hover:text-indigo-600 rounded transition cursor-pointer"
+                title="Edit Project Name"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+            </div>
           </div>
           <div>
             <span className="text-[10px] uppercase font-bold text-slate-400 block">Project Code</span>
@@ -6552,6 +6983,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
           <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
             <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
               <span>📋</span> Window &amp; Door Unit Schedule (All Items in Project)
+              {isEditingProjectReport && (
+                <span className="no-print text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-normal normal-case">
+                  Editable Mode
+                </span>
+              )}
             </h3>
             <span className="text-[10px] font-bold text-indigo-600 font-mono">
               Total Cost: ₹{totalProjectCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -6566,7 +7002,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   <th className="p-2.5 w-[11%]">Location</th>
                   <th className="p-2.5 w-[17%]">Type &amp; Series</th>
                   <th className="p-2.5 w-[15%]">Glass Specification</th>
-                  <th className="p-2.5 text-right w-[12%]">Size (W × H mm)</th>
+                  <th className="p-2.5 text-right w-[12%]">Size (mm / inch / feet)</th>
                   <th className="p-2.5 text-center w-[6%]">Qty</th>
                   <th className="p-2.5 text-right w-[9%]">Unit Rate (₹)</th>
                   <th className="p-2.5 text-right font-bold w-[9%]">Total (₹)</th>
@@ -6585,17 +7021,113 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <td className="p-2.5 text-center font-mono font-bold text-indigo-600 bg-indigo-50/30">
                         {d.type === 'door' ? `D${idx + 1}` : `W${idx + 1}`}
                       </td>
-                      <td className="p-2.5 font-bold text-slate-800 break-words">{d.name}</td>
-                      <td className="p-2.5 text-slate-500 break-words">{d.location || 'Balcony / Hall'}</td>
-                      <td className="p-2.5 text-[10px] break-words">
-                        <span className="font-semibold text-slate-700 block uppercase">{d.type}</span>
-                        <span className="text-slate-400 font-mono block print:text-[8px]">{d.series}</span>
+                      <td className="p-2.5 font-bold text-slate-800 break-words">
+                        {isEditingProjectReport ? (
+                          <input
+                            type="text"
+                            value={d.name}
+                            onChange={(e) => handleUpdateDesignInProject(d.id, { name: e.target.value })}
+                            className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                            placeholder="Design Name..."
+                          />
+                        ) : (
+                          d.name
+                        )}
                       </td>
-                      <td className="p-2.5 text-[10px] text-cyan-800 font-medium break-words">{d.glass}</td>
-                      <td className="p-2.5 text-right font-mono font-semibold text-slate-700 whitespace-nowrap">{d.width} × {d.height}</td>
-                      <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{d.qty}</td>
-                      <td className="p-2.5 text-right font-mono text-slate-600 whitespace-nowrap">₹{d.price.toLocaleString('en-IN')}</td>
-                      <td className="p-2.5 text-right font-mono font-bold text-indigo-600 whitespace-nowrap">₹{(d.price * d.qty).toLocaleString('en-IN')}</td>
+                      <td className="p-2.5 text-slate-500 break-words">
+                        {isEditingProjectReport ? (
+                          <input
+                            type="text"
+                            value={d.location || ''}
+                            onChange={(e) => handleUpdateDesignInProject(d.id, { location: e.target.value })}
+                            className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                            placeholder="Location..."
+                          />
+                        ) : (
+                          d.location || 'Balcony / Hall'
+                        )}
+                      </td>
+                      <td className="p-2.5 text-[10px] break-words">
+                        {isEditingProjectReport ? (
+                          <div className="space-y-1">
+                            <span className="font-semibold text-slate-700 block uppercase">{d.type}</span>
+                            <input
+                              type="text"
+                              value={d.series || ''}
+                              onChange={(e) => handleUpdateDesignInProject(d.id, { series: e.target.value })}
+                              className="w-full bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-[10px] text-slate-700 font-mono focus:outline-none focus:ring-1 focus:ring-amber-500"
+                              placeholder="Series..."
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-slate-700 block uppercase">{d.type}</span>
+                            <span className="text-slate-400 font-mono block print:text-[8px]">{d.series}</span>
+                          </>
+                        )}
+                      </td>
+                      <td className="p-2.5 text-[10px] text-cyan-800 font-medium break-words">
+                        {isEditingProjectReport ? (
+                          <input
+                            type="text"
+                            value={d.glass || ''}
+                            onChange={(e) => handleUpdateDesignInProject(d.id, { glass: e.target.value })}
+                            className="w-full bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-[10px] text-cyan-900 font-medium focus:outline-none focus:ring-1 focus:ring-amber-500"
+                            placeholder="Glass spec..."
+                          />
+                        ) : (
+                          d.glass
+                        )}
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-semibold text-slate-700 whitespace-nowrap">
+                        {isEditingProjectReport ? (
+                          <div className="flex items-center gap-1 justify-end">
+                            <input
+                              type="number"
+                              value={d.width}
+                              onChange={(e) => handleUpdateDesignInProject(d.id, { width: parseFloat(e.target.value) || 0 })}
+                              className="w-14 bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-right text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                            />
+                            <span className="text-slate-400">×</span>
+                            <input
+                              type="number"
+                              value={d.height}
+                              onChange={(e) => handleUpdateDesignInProject(d.id, { height: parseFloat(e.target.value) || 0 })}
+                              className="w-14 bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-right text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-[9px]">{mmToAll(d.width)} × {mmToAll(d.height)}</span>
+                        )}
+                      </td>
+                      <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/50">
+                        {isEditingProjectReport ? (
+                          <input
+                            type="number"
+                            min="1"
+                            value={d.qty}
+                            onChange={(e) => handleUpdateDesignInProject(d.id, { qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                            className="w-12 bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-center text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                          />
+                        ) : (
+                          d.qty
+                        )}
+                      </td>
+                      <td className="p-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                        {isEditingProjectReport ? (
+                          <input
+                            type="number"
+                            value={d.price}
+                            onChange={(e) => handleUpdateDesignInProject(d.id, { price: parseFloat(e.target.value) || 0 })}
+                            className="w-16 bg-amber-50/60 border border-amber-300 rounded px-1 py-0.5 text-right text-xs font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                          />
+                        ) : (
+                          `₹${d.price.toLocaleString('en-IN')}`
+                        )}
+                      </td>
+                      <td className="p-2.5 text-right font-mono font-bold text-indigo-600 whitespace-nowrap">
+                        ₹{(d.price * d.qty).toLocaleString('en-IN')}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -6668,7 +7200,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
                       <th className="p-2.5">Glass Specification</th>
-                      <th className="p-2.5 text-right font-mono">Cut Size (W × H mm)</th>
+                      <th className="p-2.5 text-right font-mono">Cut Size (mm / inch / feet)</th>
                       <th className="p-2.5 text-center">Qty (Pcs)</th>
                       <th className="p-2.5 text-right">Area (m²)</th>
                       <th className="p-2.5">Origin Design Unit</th>
@@ -6679,7 +7211,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     {glassPanesList.map((g, gIdx) => (
                       <tr key={gIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
                         <td className="p-2.5 font-bold text-slate-800">{g.desc}</td>
-                        <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{g.dim}</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[9px]">{dimToAll(g.dim)}</td>
                         <td className="p-2.5 text-center font-mono font-bold text-slate-900 bg-slate-100/60">{g.qty}</td>
                         <td className="p-2.5 text-right font-mono text-slate-600">{g.totalAreaSqM} m²</td>
                         <td className="p-2.5 text-slate-700 font-medium">{g.designName} <span className="text-slate-400 text-[10px]">({g.location})</span></td>
@@ -6707,7 +7239,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <div>
                         <h4 className="text-xs font-bold text-slate-900">{design.name}</h4>
                         <p className="text-[10px] text-slate-500 font-mono">
-                          {design.location || 'Location'} • {design.width}mm × {design.height}mm • Series: {design.series}
+                          {design.location || 'Location'} • {mmToAll(design.width)} × {mmToAll(design.height)} • Series: {design.series}
                         </p>
                       </div>
                     </div>
@@ -6730,7 +7262,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[10px]">
                             <th className="p-2">Profile Description</th>
                             <th className="p-2">Code</th>
-                            <th className="p-2 text-right">Cut Length (mm)</th>
+                            <th className="p-2 text-right">Cut Length (mm / inch / feet)</th>
                             <th className="p-2 text-center">Cut Angle</th>
                             <th className="p-2 text-center">Per Unit</th>
                             <th className="p-2 text-center font-bold">Total Qty (Pcs)</th>
@@ -6742,7 +7274,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                             <tr key={pIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
                               <td className="p-2 font-semibold text-slate-800">{p.desc}</td>
                               <td className="p-2 font-mono text-slate-500">{p.code}</td>
-                              <td className="p-2 text-right font-mono font-bold text-indigo-600">{p.dim} mm</td>
+                              <td className="p-2 text-right font-mono font-bold text-indigo-600 text-[9px]">{mmToAll(p.dim)}</td>
                               <td className="p-2 text-center font-mono text-[10px]">{p.angle || '90°/90°'}</td>
                               <td className="p-2 text-center font-mono text-slate-500">{p.qty}</td>
                               <td className="p-2 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{p.qty * design.qty}</td>
@@ -6772,7 +7304,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           {(report.glazing || []).map((g, gIdx) => (
                             <tr key={gIdx} className="border-b border-slate-100 hover:bg-slate-50/50">
                               <td className="p-2 font-semibold text-slate-800">{g.desc}</td>
-                              <td className="p-2 text-right font-mono font-bold text-cyan-700">{g.dim} mm</td>
+                              <td className="p-2 text-right font-mono font-bold text-cyan-700 text-[9px]">{dimToAll(g.dim)}</td>
                               <td className="p-2 text-center font-mono text-slate-500">{g.qty}</td>
                               <td className="p-2 text-center font-mono font-bold text-slate-900 bg-slate-100/50">{g.qty * design.qty}</td>
                               <td className="p-2 text-center font-mono text-[10px] text-cyan-700 bg-cyan-50/30">{g.pos}</td>
@@ -6784,6 +7316,151 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Custom / Additional Project Profiles Section */}
+            <div className="p-5 border border-indigo-100 rounded-2xl bg-indigo-50/20 shadow-xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-indigo-100 pb-2.5 gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 bg-indigo-700 text-white rounded font-mono font-bold text-xs">
+                    + CUSTOM
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                      <span>Additional Custom Aluminum Profiles &amp; Trims</span>
+                      {(!safeProject.customProfiles || safeProject.customProfiles.length === 0) && (
+                        <span className="text-[10px] text-slate-400 font-normal">({safeProject.customProfiles?.length || 0} items)</span>
+                      )}
+                    </h4>
+                    <p className="text-[10px] text-slate-500 font-mono">
+                      Manually added project-level profiles, sub-frames, trims or stiffeners
+                    </p>
+                  </div>
+                </div>
+                {isEditingProjectReport && (
+                  <button
+                    type="button"
+                    onClick={() => handleAddProjectCustomProfile(safeProject.id)}
+                    className="no-print px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Profile Row</span>
+                  </button>
+                )}
+              </div>
+
+              {(!safeProject.customProfiles || safeProject.customProfiles.length === 0) ? (
+                <div className="p-3 text-center text-slate-400 text-xs italic">
+                  No additional custom profiles added. {isEditingProjectReport ? 'Click "+ Add Profile Row" to add custom profiles to this project.' : ''}
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[10px]">
+                        <th className="p-2">Profile Description</th>
+                        <th className="p-2">Code</th>
+                        <th className="p-2 text-right">Cut Length (mm)</th>
+                        <th className="p-2 text-center">Cut Angle</th>
+                        <th className="p-2 text-center font-bold">Qty (Pcs)</th>
+                        <th className="p-2 text-center">Position / Notes</th>
+                        {isEditingProjectReport && <th className="p-2 text-center no-print">Action</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {safeProject.customProfiles.map((cp) => (
+                        <tr key={cp.id} className="border-b border-slate-100 hover:bg-slate-50/50">
+                          <td className="p-2 font-semibold text-slate-800">
+                            {isEditingProjectReport ? (
+                              <input
+                                className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.desc}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { desc: e.target.value })}
+                                placeholder="Profile description..."
+                              />
+                            ) : (
+                              cp.desc
+                            )}
+                          </td>
+                          <td className="p-2 font-mono text-slate-500">
+                            {isEditingProjectReport ? (
+                              <input
+                                className="w-24 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.code}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { code: e.target.value })}
+                                placeholder="Code..."
+                              />
+                            ) : (
+                              cp.code
+                            )}
+                          </td>
+                          <td className="p-2 text-right font-mono font-bold text-indigo-600">
+                            {isEditingProjectReport ? (
+                              <input
+                                type="number"
+                                className="w-20 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-right font-mono font-bold text-indigo-600 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.dim}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { dim: parseFloat(e.target.value) || 0 })}
+                              />
+                            ) : (
+                              `${mmToAll(cp.dim)} `
+                            )}
+                          </td>
+                          <td className="p-2 text-center font-mono text-[10px]">
+                            {isEditingProjectReport ? (
+                              <input
+                                className="w-20 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-center font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.angle}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { angle: e.target.value })}
+                                placeholder="90°/90°"
+                              />
+                            ) : (
+                              cp.angle
+                            )}
+                          </td>
+                          <td className="p-2 text-center font-mono font-bold text-slate-900 bg-slate-100/50">
+                            {isEditingProjectReport ? (
+                              <input
+                                type="number"
+                                min="1"
+                                className="w-14 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-center font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.qty}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                              />
+                            ) : (
+                              cp.qty
+                            )}
+                          </td>
+                          <td className="p-2 text-center font-mono text-[10px] text-indigo-600 bg-indigo-50/30">
+                            {isEditingProjectReport ? (
+                              <input
+                                className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                value={cp.pos || ''}
+                                onChange={e => handleUpdateProjectCustomProfile(safeProject.id, cp.id, { pos: e.target.value })}
+                                placeholder="Position / notes..."
+                              />
+                            ) : (
+                              cp.pos || '-'
+                            )}
+                          </td>
+                          {isEditingProjectReport && (
+                            <td className="p-2 text-center no-print">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProjectCustomProfile(safeProject.id, cp.id)}
+                                className="p-1 text-slate-400 hover:text-red-500 rounded transition cursor-pointer"
+                                title="Delete row"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         ) : selectedProjectReportType === 'boq' ? (
@@ -6797,11 +7474,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
                       <th className="p-2.5">Profile Name</th>
                       <th className="p-2.5">Code</th>
-                      <th className="p-2.5 text-right font-mono">Standard Bar</th>
+                      <th className="p-2.5 text-right font-mono">Standard Bar (mm / inch / feet)</th>
                       <th className="p-2.5 text-center">Total Cuts</th>
-                      <th className="p-2.5 text-right">Net Length (Mtr)</th>
+                      <th className="p-2.5 text-right">Net Length (mm / inch / feet)</th>
                       <th className="p-2.5 text-right font-bold">Standard Bars to Order</th>
-                      <th className="p-2.5 text-right font-bold">Billed Qty (Mtr)</th>
+                      <th className="p-2.5 text-right font-bold">Billed Qty (mm / inch / feet)</th>
                       <th className="p-2.5 text-right">Est. Weight (kg)</th>
                     </tr>
                   </thead>
@@ -6818,11 +7495,11 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <tr key={idx} className="border-b border-slate-100 hover:bg-slate-50/50">
                           <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
                           <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
-                          <td className="p-2.5 text-right font-mono text-slate-500">{standardBarLength} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-slate-500 text-[10px]">{mtrToAll(standardBarLength)}</td>
                           <td className="p-2.5 text-center font-mono font-bold text-slate-700 bg-slate-100/50">{pa.totalCutsQty} Pcs</td>
-                          <td className="p-2.5 text-right font-mono font-semibold text-slate-700">{totalNetMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono font-semibold text-slate-700 text-[10px]">{mtrToAll(totalNetMtr)}</td>
                           <td className="p-2.5 text-right font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm">{barsCount} Bars</td>
-                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600">{billingQtyMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono font-bold text-indigo-600 text-[10px]">{mtrToAll(billingQtyMtr)}</td>
                           <td className="p-2.5 text-right font-mono text-slate-600">{totalWeightKg} kg</td>
                         </tr>
                       );
@@ -6830,12 +7507,12 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-xs">
                       <td colSpan={3} className="p-2.5 text-slate-800">Total Project Profiles Aggregation</td>
                       <td className="p-2.5 text-center font-mono">{Object.values(profileAggregates).reduce((s, p) => s + p.totalCutsQty, 0)} Pcs</td>
-                      <td className="p-2.5 text-right font-mono">{(Object.values(profileAggregates).reduce((s, p) => s + p.totalMm, 0) / 1000).toFixed(2)} Mtr</td>
+                      <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(parseFloat((Object.values(profileAggregates).reduce((s, p) => s + p.totalMm, 0) / 1000).toFixed(3)))}</td>
                       <td className="p-2.5 text-right font-mono text-indigo-700 text-sm">
                         {Object.values(profileAggregates).reduce((s, pa) => s + Math.ceil((pa.totalMm / 1000) / 5.487), 0)} Bars
                       </td>
-                      <td className="p-2.5 text-right font-mono text-indigo-700">
-                        {(Object.values(profileAggregates).reduce((s, pa) => s + (Math.ceil((pa.totalMm / 1000) / 5.487) * 5.487), 0)).toFixed(2)} Mtr
+                      <td className="p-2.5 text-right font-mono text-indigo-700 text-[10px]">
+                        {mtrToAll(parseFloat((Object.values(profileAggregates).reduce((s, pa) => s + (Math.ceil((pa.totalMm / 1000) / 5.487) * 5.487), 0)).toFixed(3)))}
                       </td>
                       <td className="p-2.5 text-right font-mono text-slate-700">
                         {Object.values(profileAggregates).reduce((s, pa) => s + ((pa.totalMm / 1000) * getProfileWeight(pa.code)), 0).toFixed(1)} kg
@@ -6856,9 +7533,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <th className="p-2.5">Profile Extrusion</th>
                       <th className="p-2.5">Code</th>
                       <th className="p-2.5 text-right">Standard Bars</th>
-                      <th className="p-2.5 text-right">Net Used (Mtr)</th>
+                      <th className="p-2.5 text-right">Net Used (mm / inch / feet)</th>
                       <th className="p-2.5 text-right text-emerald-600 font-bold">Est. Reusable Rest (&gt;800mm)</th>
-                      <th className="p-2.5 text-right text-amber-600 font-bold">Est. Scrap Waste</th>
+                      <th className="p-2.5 text-right text-amber-600 font-bold">Est. Scrap Waste (mm / inch / feet)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -6876,9 +7553,9 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                           <td className="p-2.5 font-bold text-slate-800">{pa.desc}</td>
                           <td className="p-2.5 font-mono text-slate-500 font-bold">{pa.code}</td>
                           <td className="p-2.5 text-right font-mono">{barsCount} Bars</td>
-                          <td className="p-2.5 text-right font-mono">{totalNetMtr} Mtr</td>
-                          <td className="p-2.5 text-right font-mono text-emerald-600 font-bold">{reusableMtr} Mtr</td>
-                          <td className="p-2.5 text-right font-mono text-amber-600 font-bold">{scrapMtr} Mtr</td>
+                          <td className="p-2.5 text-right font-mono text-[10px]">{mtrToAll(totalNetMtr)}</td>
+                          <td className="p-2.5 text-right font-mono text-emerald-600 font-bold text-[10px]">{mtrToAll(reusableMtr)}</td>
+                          <td className="p-2.5 text-right font-mono text-amber-600 font-bold text-[10px]">{mtrToAll(scrapMtr)}</td>
                         </tr>
                       );
                     })}
@@ -6971,6 +7648,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                                 >
                                   <span>{cut.length}mm</span>
                                   <span className="text-[7px] text-indigo-500 uppercase tracking-tight truncate max-w-full px-0.5">{cut.label}</span>
+                                  <span className="text-[6px] text-slate-400">{(cut.length / 25.4).toFixed(1)}"</span>
                                 </div>
                               </React.Fragment>
                             );
@@ -6983,7 +7661,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                               : 'bg-amber-100 text-amber-700'
                               }`}
                           >
-                            {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm
+                            {bar.remaining_length >= 800 ? '♻️ Rest' : '🗑️ Scrap'}: {bar.remaining_length.toFixed(0)}mm ({(bar.remaining_length / 25.4).toFixed(1)}")
                           </div>
                         </div>
                       </div>
@@ -7067,6 +7745,138 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                 </div>
               </div>
 
+              {/* Custom / Additional Project Hardware Section */}
+              <div className="p-5 border border-emerald-100 rounded-2xl bg-emerald-50/20 shadow-xs space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-emerald-100 pb-2.5 gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 bg-emerald-700 text-white rounded font-mono font-bold text-xs">
+                      + HARDWARE
+                    </span>
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                        <span>Custom &amp; Additional Hardware Items</span>
+                        {(!safeProject.customHardware || safeProject.customHardware.length === 0) && (
+                          <span className="text-[10px] text-slate-400 font-normal">({safeProject.customHardware?.length || 0} items)</span>
+                        )}
+                      </h4>
+                      <p className="text-[10px] text-slate-500 font-mono">
+                        Extra screws, handles, locks, silicone tubes, anchors or accessories
+                      </p>
+                    </div>
+                  </div>
+                  {isEditingProjectReport && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddProjectCustomHardware(safeProject.id)}
+                      className="no-print px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Add Hardware Item</span>
+                    </button>
+                  )}
+                </div>
+
+                {(!safeProject.customHardware || safeProject.customHardware.length === 0) ? (
+                  <div className="p-3 text-center text-slate-400 text-xs italic">
+                    No additional hardware items added. {isEditingProjectReport ? 'Click "+ Add Hardware Item" to add custom hardware to this checklist.' : ''}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold text-[11px]">
+                          <th className="p-2.5">Hardware Item Description</th>
+                          <th className="p-2.5">Code / Category</th>
+                          <th className="p-2.5 text-center font-bold">Quantity</th>
+                          <th className="p-2.5 text-center">Unit</th>
+                          <th className="p-2.5">Notes / Usage</th>
+                          {isEditingProjectReport && <th className="p-2.5 text-center no-print">Action</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {safeProject.customHardware.map((ch) => (
+                          <tr key={ch.id} className="border-b border-slate-100 hover:bg-slate-50/50">
+                            <td className="p-2.5 font-bold text-slate-800">
+                              {isEditingProjectReport ? (
+                                <input
+                                  className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500 font-bold"
+                                  value={ch.name}
+                                  onChange={e => handleUpdateProjectCustomHardware(safeProject.id, ch.id, { name: e.target.value })}
+                                  placeholder="Hardware item name..."
+                                />
+                              ) : (
+                                ch.name
+                              )}
+                            </td>
+                            <td className="p-2.5 font-mono text-slate-500">
+                              {isEditingProjectReport ? (
+                                <input
+                                  className="w-28 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  value={ch.code || ''}
+                                  onChange={e => handleUpdateProjectCustomHardware(safeProject.id, ch.id, { code: e.target.value })}
+                                  placeholder="Category/code..."
+                                />
+                              ) : (
+                                ch.code || 'CUSTOM'
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-extrabold text-indigo-650 bg-indigo-50/40 text-sm">
+                              {isEditingProjectReport ? (
+                                <input
+                                  type="number"
+                                  min="1"
+                                  className="w-16 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-center font-mono font-bold text-indigo-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  value={ch.qty}
+                                  onChange={e => handleUpdateProjectCustomHardware(safeProject.id, ch.id, { qty: Math.max(1, parseInt(e.target.value) || 1) })}
+                                />
+                              ) : (
+                                ch.qty
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono text-slate-600">
+                              {isEditingProjectReport ? (
+                                <input
+                                  className="w-16 bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-center font-mono text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  value={ch.unit || 'Pcs'}
+                                  onChange={e => handleUpdateProjectCustomHardware(safeProject.id, ch.id, { unit: e.target.value })}
+                                  placeholder="Pcs"
+                                />
+                              ) : (
+                                ch.unit || 'Pcs'
+                              )}
+                            </td>
+                            <td className="p-2.5 text-[11px] text-slate-600">
+                              {isEditingProjectReport ? (
+                                <input
+                                  className="w-full bg-amber-50/60 border border-amber-300 rounded px-1.5 py-0.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                  value={ch.pos || ''}
+                                  onChange={e => handleUpdateProjectCustomHardware(safeProject.id, ch.id, { pos: e.target.value })}
+                                  placeholder="Usage notes..."
+                                />
+                              ) : (
+                                ch.pos || 'Project Master'
+                              )}
+                            </td>
+                            {isEditingProjectReport && (
+                              <td className="p-2.5 text-center no-print">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteProjectCustomHardware(safeProject.id, ch.id)}
+                                  className="p-1 text-slate-400 hover:text-red-500 rounded transition cursor-pointer"
+                                  title="Delete item"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
               {/* Site Consumables and Tooling */}
               <div className="space-y-2">
                 <h4 className="text-xs font-bold text-emerald-600 uppercase tracking-wider flex items-center gap-1.5">
@@ -7087,7 +7897,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <td className="p-2.5 font-bold text-slate-800">Weatherproof Silicone Sealant (Exterior)</td>
                         <td className="p-2.5 text-slate-500 font-mono">1 Cartridge per ~8m frame perimeter</td>
                         <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
-                          {Math.max(2, Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 8000), 0)))} Cartridges (310ml)
+                          {Math.max(2, Math.ceil(safeDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 8000), 0)))} Cartridges (310ml)
                         </td>
                         <td className="p-2.5 text-slate-600 text-[11px]">Dow Corning 789 / Wacker Neutral Cure</td>
                       </tr>
@@ -7103,7 +7913,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <td className="p-2.5 font-bold text-slate-800">Stainless Steel Frame Fixing Anchor Screws</td>
                         <td className="p-2.5 text-slate-500 font-mono">Anchor holes spaced every 300mm</td>
                         <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
-                          {Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 300), 0))} Pcs
+                          {Math.ceil(safeDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 300), 0))} Pcs
                         </td>
                         <td className="p-2.5 text-slate-600 text-[11px]">SS-304 8x75mm countersunk masonry screws + rawl plugs</td>
                       </tr>
@@ -7111,7 +7921,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         <td className="p-2.5 font-bold text-slate-800">Wool Pile Weatherstripping Seal</td>
                         <td className="p-2.5 text-slate-500 font-mono">Double track continuous per shutter perimeter</td>
                         <td className="p-2.5 text-center font-mono font-bold text-emerald-700 bg-emerald-50/40">
-                          {Math.ceil(projDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 1000), 0) * 1.15)} Meters
+                          {Math.ceil(safeDesigns.reduce((s, d) => s + (((d.width + d.height) * 2 * d.qty) / 1000), 0) * 1.15)} Meters
                         </td>
                         <td className="p-2.5 text-slate-600 text-[11px]">Fin-seal silicone treated 7x6mm</td>
                       </tr>
@@ -7165,7 +7975,7 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
         {/* 6. Footer and signatures */}
         <div className="flex justify-between items-center pt-8 border-t border-slate-200 text-xs text-slate-400 font-mono">
-          <span>Glassology Project Master Report • Generated for {project.name}</span>
+          <span>Glassology Project Master Report • Generated for {safeProject.name}</span>
           <span>Lead Engineer / Approved Fabricator Signature: ________________________</span>
         </div>
 
@@ -7209,6 +8019,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsEditingProjectReport(!isEditingProjectReport)}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer ${
+                  isEditingProjectReport
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shadow-lg shadow-amber-500/20'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                }`}
+                title={isEditingProjectReport ? 'Click to finish editing' : 'Click to edit report content and add rows'}
+              >
+                {isEditingProjectReport ? <Check className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                <span>{isEditingProjectReport ? 'Done Editing' : 'Edit Report'}</span>
+              </button>
               <button
                 onClick={triggerPrint}
                 className="px-4 py-2 bg-indigo-650 hover:bg-indigo-600 text-white text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-lg shadow-indigo-600/10"
@@ -7732,6 +8554,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Report Actions</span>
                     <div className="flex flex-col gap-2">
                       <button
+                        type="button"
+                        onClick={() => setIsEditingProjectReport(!isEditingProjectReport)}
+                        className={`w-full py-2.5 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm ${
+                          isEditingProjectReport
+                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shadow-amber-500/20'
+                            : 'bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40'
+                        }`}
+                      >
+                        {isEditingProjectReport ? <Check className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                        <span>{isEditingProjectReport ? 'Done Editing Report' : 'Edit Report Content & Rows'}</span>
+                      </button>
+                      <button
                         onClick={triggerPrint}
                         className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-600/10 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                       >
@@ -7881,39 +8715,85 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                         : 'bg-slate-950/40 border-slate-900/60 hover:bg-slate-900/60 hover:border-slate-800 text-slate-400'
                         }`}
                     >
-                      <div className="flex items-center gap-2 truncate">
-                        <span>📁 </span>
-                        <span className="truncate text-xs font-semibold">{proj.name}</span>
-                      </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedProjectId(proj.id);
-                            setActiveSubTab('report');
-                            setViewingProjectReport(true);
-                            setSelectedProjectReportType('production');
-                          }}
-                          className="text-slate-400 hover:text-indigo-300 p-1 hover:bg-indigo-950/40 rounded transition-all cursor-pointer"
-                          title="Open All-In-One Master Report for this project"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                        </button>
-                        {projects.length > 1 && (
+                      {editingProjectId === proj.id ? (
+                        <div className="flex items-center gap-1.5 w-full" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="text"
+                            value={editingProjectName}
+                            autoFocus
+                            onChange={(e) => setEditingProjectName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleRenameProject(proj.id, editingProjectName);
+                              if (e.key === 'Escape') setEditingProjectId(null);
+                            }}
+                            className="w-full bg-slate-900 border border-indigo-500 rounded px-2 py-1 text-xs text-white focus:outline-none"
+                          />
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteProject(proj.id);
-                            }}
-                            className="text-slate-500 hover:text-red-400 p-1 hover:bg-slate-900/80 rounded transition-all cursor-pointer"
-                            title="Delete Project"
+                            onClick={() => handleRenameProject(proj.id, editingProjectName)}
+                            className="p-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded cursor-pointer"
+                            title="Save Project Name"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Check className="w-3 h-3" />
                           </button>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => setEditingProjectId(null)}
+                            className="p-1 bg-slate-800 hover:bg-slate-700 text-slate-400 rounded cursor-pointer"
+                            title="Cancel"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2 truncate">
+                            <span>📁 </span>
+                            <span className="truncate text-xs font-semibold">{proj.name}</span>
+                          </div>
+                          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingProjectId(proj.id);
+                                setEditingProjectName(proj.name);
+                              }}
+                              className="text-slate-400 hover:text-indigo-300 p-1 hover:bg-indigo-950/40 rounded transition-all cursor-pointer"
+                              title="Rename Project"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedProjectId(proj.id);
+                                setActiveSubTab('report');
+                                setViewingProjectReport(true);
+                                setSelectedProjectReportType('production');
+                              }}
+                              className="text-slate-400 hover:text-indigo-300 p-1 hover:bg-indigo-950/40 rounded transition-all cursor-pointer"
+                              title="Open All-In-One Master Report for this project"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                            </button>
+                            {projects.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteProject(proj.id);
+                                }}
+                                className="text-slate-500 hover:text-red-400 p-1 hover:bg-slate-900/80 rounded transition-all cursor-pointer"
+                                title="Delete Project"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -7928,11 +8808,59 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <FileText className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                        {projects.find(p => p.id === selectedProjectId)?.name || 'Active Project'}
-                        <span className="text-[10px] text-slate-500 font-mono">GLA-PRJ-{(selectedProjectId || '000').slice(0, 6).toUpperCase()}</span>
-                      </h3>
-                      <p className="text-[11px] text-slate-400">
+                      {editingProjectId === selectedProjectId ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={editingProjectName}
+                            autoFocus
+                            onChange={(e) => setEditingProjectName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleRenameProject(selectedProjectId, editingProjectName);
+                              if (e.key === 'Escape') setEditingProjectId(null);
+                            }}
+                            className="bg-slate-900 border border-indigo-500 rounded-lg px-2.5 py-1 text-sm font-bold text-white focus:outline-none"
+                            placeholder="Enter project name"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRenameProject(selectedProjectId, editingProjectName)}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingProjectId(null)}
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                            {projects.find(p => p.id === selectedProjectId)?.name || 'Active Project'}
+                            <span className="text-[10px] text-slate-500 font-mono">GLA-PRJ-{(selectedProjectId || '000').slice(0, 6).toUpperCase()}</span>
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cur = projects.find(p => p.id === selectedProjectId);
+                              if (cur) {
+                                setEditingProjectId(cur.id);
+                                setEditingProjectName(cur.name);
+                              }
+                            }}
+                            className="p-1 text-slate-400 hover:text-indigo-400 hover:bg-slate-900 rounded-md transition cursor-pointer flex items-center gap-1 text-[11px] font-medium"
+                            title="Edit / Rename Project Name"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span className="text-[10px] text-slate-400 hover:text-indigo-300">Edit Name</span>
+                          </button>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-400 mt-0.5">
                         {filteredDesigns.length} Window &amp; Door Layout{filteredDesigns.length !== 1 ? 's' : ''} • Total Estimated Cost: <span className="text-emerald-400 font-bold font-mono">₹{filteredDesigns.reduce((s, d) => s + ((d.price || 0) * (d.qty || 1)), 0).toLocaleString('en-IN')}</span>
                       </p>
                     </div>
@@ -8181,15 +9109,24 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <span className="text-slate-600">|</span>
                       <span className="text-xs text-slate-400 font-medium">Location: {editingDesign.location || 'None'}</span>
                       <button
+                        onClick={() => setActiveEditorTab('details')}
+                        className="px-2 py-0.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition shadow-sm ml-1"
+                        title="Open Design Name & Details Tab"
+                      >
+                        <Tag className="w-3 h-3 text-indigo-400" />
+                        <span>Edit Details</span>
+                      </button>
+                      <button
                         onClick={() => setShowRenamer(true)}
                         className="p-1 hover:bg-slate-900 rounded text-slate-400 hover:text-slate-200 cursor-pointer"
+                        title="Quick Rename"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
                     </>
                   )}
                 </div>
-                <div className="flex items-center gap-2 mt-1">
+                <div className="flex flex-wrap items-center gap-2 mt-1">
                   {isAiMode ? (
                     <span className="text-xs bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded-md font-semibold flex items-center gap-1">
                       <Sparkles className="w-3 h-3 text-indigo-400" /> AI Studio Workspace
@@ -8199,6 +9136,63 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
                       <Sliders className="w-3 h-3 text-cyan-400" /> CAD CAM Precision Studio
                     </span>
                   )}
+                  <span className="text-xs text-slate-500">|</span>
+                  {/* Active Project & Quick Rename */}
+                  {(() => {
+                    const activeProj = projects.find(p => p.id === (editingDesign.projectId || selectedProjectId)) || projects[0];
+                    if (!activeProj) return null;
+                    return (
+                      <div className="flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 rounded-lg shadow-inner">
+                        <span className="text-[11px] text-slate-400 font-medium">📁 Project:</span>
+                        {editingProjectId === activeProj.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={editingProjectName}
+                              autoFocus
+                              onChange={(e) => setEditingProjectName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleRenameProject(activeProj.id, editingProjectName);
+                                if (e.key === 'Escape') setEditingProjectId(null);
+                              }}
+                              className="bg-slate-950 border border-indigo-500 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameProject(activeProj.id, editingProjectName)}
+                              className="p-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded cursor-pointer"
+                              title="Save Project Name"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingProjectId(null)}
+                              className="p-1 bg-slate-800 hover:bg-slate-700 text-slate-400 rounded cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs font-bold text-indigo-300">{activeProj.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProjectId(activeProj.id);
+                                setEditingProjectName(activeProj.name);
+                              }}
+                              className="p-0.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-800 rounded transition cursor-pointer"
+                              title="Rename Project"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <span className="text-xs text-slate-500">|</span>
                   <span className="text-xs text-slate-400 font-mono">
                     {isAiMode ? 'Isolated AI Designs & Formulas' : 'Precision Drafting & Fabrication BOM'}
@@ -8311,7 +9305,20 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
 
               {/* Vertical Toolbar Buttons */}
               <div className="flex flex-col gap-2.5 p-2 bg-slate-950 border border-slate-900 rounded-2xl">
-                {/* Profile Specifications — first / top */}
+                {/* 1. Design Name & Details — TOP FIRST */}
+                <button
+                  onClick={() => setActiveEditorTab('details')}
+                  title="Design Name & Details (Name, Location, Tag, Notes)"
+                  className={`p-3 rounded-xl transition-all cursor-pointer relative ${activeEditorTab === 'details' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:bg-slate-900'
+                    }`}
+                >
+                  <Tag className="w-5 h-5" />
+                  {activeEditorTab === 'details' && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 rounded-full border-2 border-slate-950 animate-pulse" />
+                  )}
+                </button>
+
+                {/* 2. Profile Specifications */}
                 <button
                   onClick={() => setActiveEditorTab('profile')}
                   title="Profile Specifications"
@@ -8391,6 +9398,286 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
               <div className="flex-1 bg-slate-950 border border-slate-900 rounded-3xl p-5 min-h-[500px] flex flex-col justify-between">
                 <div>
 
+                  {/* TAB 1: DESIGN NAME & DETAILS */}
+                  {activeEditorTab === 'details' && (
+                    <div className="space-y-4">
+                      {/* Header row */}
+                      <div className="flex items-center justify-between border-b border-slate-900 pb-2.5">
+                        <div>
+                          <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
+                            <Tag className="w-4 h-4 text-indigo-400" />
+                            <span>Design Name &amp; Details</span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500 mt-0.5">Custom name, room/floor location &amp; notes.</p>
+                        </div>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 font-bold border border-indigo-800/60 uppercase">
+                          {editingDesign.type === 'door' ? 'Door Frame' : 'Window Frame'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-3.5">
+                        {/* 1. Design Name Field */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold uppercase text-slate-400 flex items-center justify-between">
+                            <span>Design Name / Title *</span>
+                            <span className="text-[9px] text-slate-500">e.g. Ground Floor Window</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={editingDesign.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateProperty('name', val);
+                              setRenameName(val);
+                            }}
+                            placeholder="e.g. Ground Floor Window, Living Room Slider"
+                            className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs text-white font-semibold focus:outline-none shadow-sm"
+                          />
+
+                          {/* Quick suggestions */}
+                          <div className="space-y-1 pt-1">
+                            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">Quick Suggestions:</span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Ground Floor Window', 'Living Room Balcony', 'Master Bedroom Slider', 'Kitchen Window', 'First Floor Slider', 'Office Partition', 'Main Entrance Door'].map((sug) => (
+                                <button
+                                  key={sug}
+                                  type="button"
+                                  onClick={() => {
+                                    updateProperty('name', sug);
+                                    setRenameName(sug);
+                                  }}
+                                  className="px-2 py-0.5 bg-slate-900 hover:bg-indigo-600/30 text-slate-400 hover:text-indigo-300 border border-slate-800/80 rounded-md text-[9.5px] font-medium transition cursor-pointer"
+                                >
+                                  {sug}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 2. Location / Room / Floor */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-bold uppercase text-slate-400 flex items-center justify-between">
+                            <span>Floor / Room Location</span>
+                            <span className="text-[9px] text-slate-500">Site location</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={editingDesign.location || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              updateProperty('location', val);
+                              setRenameLocation(val);
+                            }}
+                            placeholder="e.g. Ground Floor, Living Room, Master Bedroom"
+                            className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                          />
+
+                          {/* Quick Location Chips */}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {['Ground Floor', '1st Floor', '2nd Floor', 'Living Room', 'Balcony', 'Bedroom', 'Kitchen', 'Dining'].map((loc) => (
+                              <button
+                                key={loc}
+                                type="button"
+                                onClick={() => {
+                                  updateProperty('location', loc);
+                                  setRenameLocation(loc);
+                                }}
+                                className="px-2 py-0.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800/80 rounded-md text-[9.5px] transition cursor-pointer"
+                              >
+                                {loc}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* 3. Opening Tag & Quantity */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase text-slate-400">Opening Tag / Code</label>
+                            <input
+                              type="text"
+                              value={editingDesign.tag || editingDesign.blockText || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                updateProperty('tag', val);
+                                updateProperty('blockText', val);
+                              }}
+                              placeholder="e.g. W-01, D-02"
+                              className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase text-slate-400">Quantity (Units)</label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newQ = Math.max(1, (editingDesign.qty || 1) - 1);
+                                  updateProperty('qty', newQ);
+                                  setRenameQty(newQ);
+                                }}
+                                className="w-7 h-7 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg flex items-center justify-center font-bold text-xs border border-slate-800 cursor-pointer"
+                              >-</button>
+                              <input
+                                type="number"
+                                min="1"
+                                value={editingDesign.qty || 1}
+                                onChange={(e) => {
+                                  const newQ = Math.max(1, parseInt(e.target.value) || 1);
+                                  updateProperty('qty', newQ);
+                                  setRenameQty(newQ);
+                                }}
+                                className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-2 py-1.5 text-center text-xs text-white font-bold font-mono focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newQ = (editingDesign.qty || 1) + 1;
+                                  updateProperty('qty', newQ);
+                                  setRenameQty(newQ);
+                                }}
+                                className="w-7 h-7 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg flex items-center justify-center font-bold text-xs border border-slate-800 cursor-pointer"
+                              >+</button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 4. Frame Type & Floor Aperture (Sill Height) */}
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase text-slate-400">Frame Type</label>
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateProperty('type', 'window')}
+                                className={`flex-1 py-1.5 text-[9.5px] uppercase font-bold rounded-lg border transition cursor-pointer ${editingDesign.type === 'window' ? 'bg-indigo-600 border-indigo-500 text-white shadow-sm' : 'bg-slate-900 border-slate-800 text-slate-400'}`}
+                              >Window</button>
+                              <button
+                                type="button"
+                                onClick={() => updateProperty('type', 'door')}
+                                className={`flex-1 py-1.5 text-[9.5px] uppercase font-bold rounded-lg border transition cursor-pointer ${editingDesign.type === 'door' ? 'bg-indigo-600 border-indigo-500 text-white shadow-sm' : 'bg-slate-900 border-slate-800 text-slate-400'}`}
+                              >Door</button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold uppercase text-slate-400">Sill / Aperture (mm)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={editingDesign.floorAperture ?? 900}
+                              onChange={(e) => updateProperty('floorAperture', parseInt(e.target.value) || 0)}
+                              className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        {/* 5. Custom Site Notes / Special Instructions */}
+                        <div className="space-y-1 pt-1">
+                          <label className="text-[10px] font-bold uppercase text-slate-400 flex items-center justify-between">
+                            <span>Site Notes &amp; Remarks</span>
+                            <span className="text-[9px] text-slate-500">Prints on reports &amp; quotes</span>
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={editingDesign.description || ''}
+                            onChange={(e) => updateProperty('description', e.target.value)}
+                            placeholder="Add specific details or instructions, e.g. 'Ground floor front balcony window, lock on right sliding sash, acoustic seal required.'"
+                            className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-xl p-2.5 text-xs text-slate-200 focus:outline-none"
+                          />
+                        </div>
+
+                        {/* 6. Project Assignment & Project Name Editing */}
+                        <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-2xl space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                              <span>📁 Project Assignment &amp; Name</span>
+                            </span>
+                            <span className="text-[9px] text-indigo-400 font-mono bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
+                              GLA-PRJ-{((editingDesign.projectId || selectedProjectId) || '000').slice(0, 6).toUpperCase()}
+                            </span>
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="space-y-1">
+                              <label className="text-[9px] font-bold text-slate-400 uppercase">Project Name (Click Save to Rename)</label>
+                              {(() => {
+                                const curProj = projects.find(p => p.id === (editingDesign.projectId || selectedProjectId)) || projects[0];
+                                return (
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      defaultValue={curProj?.name || ''}
+                                      key={`tab-proj-name-${curProj?.id}-${curProj?.name}`}
+                                      id="tab-proj-name-input"
+                                      placeholder="Enter project name"
+                                      className="flex-1 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-1.5 text-xs text-white font-semibold focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const inputEl = document.getElementById('tab-proj-name-input') as HTMLInputElement | null;
+                                        if (inputEl && curProj) {
+                                          handleRenameProject(curProj.id, inputEl.value);
+                                        }
+                                      }}
+                                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 shadow-sm active:scale-95"
+                                      title="Save Project Name"
+                                    >
+                                      <Save className="w-3.5 h-3.5" />
+                                      <span>Save Name</span>
+                                    </button>
+                                  </div>
+                                );
+                              })()}
+                            </div>
+
+                            {/* Move design to different project */}
+                            {projects.length > 1 && (
+                              <div className="space-y-1 pt-1">
+                                <label className="text-[9px] font-bold text-slate-400 uppercase">Move Design to Different Project</label>
+                                <select
+                                  value={editingDesign.projectId || selectedProjectId}
+                                  onChange={(e) => {
+                                    const newProjId = e.target.value;
+                                    updateProperty('projectId', newProjId);
+                                    setSelectedProjectId(newProjId);
+                                    localStorage.setItem(storageSelectedProjKey, newProjId);
+                                    showToast(`Moved to ${projects.find(p => p.id === newProjId)?.name || 'Project'}`);
+                                  }}
+                                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-indigo-500 cursor-pointer font-medium"
+                                >
+                                  {projects.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      📁 {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Navigation pill to next step */}
+                        <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-2xl flex items-center justify-between text-xs pt-3">
+                          <div className="space-y-0.5">
+                            <span className="text-[10px] text-slate-500 font-semibold block">NEXT STEP</span>
+                            <span className="text-white font-bold text-[11px] block">Profile Specifications &amp; Sizes</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveEditorTab('profile')}
+                            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-md"
+                          >
+                            <span>Profile Specs</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* TAB 2: PROFILE SPECIFICATIONS — driven by selected fabricator system */}
                   {activeEditorTab === 'profile' && (
