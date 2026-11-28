@@ -3990,8 +3990,8 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
       'Area': `${areaSqM.toFixed(2)} Sqmt / ${areaSqFt.toFixed(2)} Sqft`
     };
 
-    // Calculate shutter dimensions using fabricator system engine if available
-    const calc = activeSys ? runFabricatorSystemEngine(d.width, d.height, true, activeSys) : null;
+    // Calculate shutter & glass dimensions using fabricator system engine if available
+    const calc = activeSys ? runFabricatorSystemEngine(d.width, d.height, Boolean(activeSys.applyToleranceDefault), activeSys, paneWidths.length) : null;
     const shutterW = calc && calc.success && calc.shutterWidth > 0 
       ? calc.shutterWidth 
       : (paneWidths[0] ? paneWidths[0] - (tL + tR) + 24 : Math.round((d.width + 30) / Math.max(1, d.tracks)));
@@ -4007,13 +4007,18 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
         const cat = (prof.category || '').toLowerCase();
         const nameLower = (prof.profileName || '').toLowerCase();
         const codeLower = (prof.profileCode || '').toLowerCase();
+        const customCalcProf = calc?.calculatedProfiles?.[idx];
 
         let dim = d.width;
         let angle = '90° 90°';
         let qty = prof.piecesPerWindow || 2;
         let pos = 'W';
 
-        if (cat === 'frame' || nameLower.includes('track') || nameLower.includes('frame') || nameLower.includes('base') || nameLower.includes('subframe') || nameLower.includes('header')) {
+        if (customCalcProf?.cutLengthMm && customCalcProf.cutLengthMm > 0) {
+          dim = customCalcProf.cutLengthMm;
+          pos = cat === 'shutter' ? 'Sash' : cat === 'interlock' ? 'INT' : 'W';
+          angle = cat === 'shutter' ? '45° 135°' : '90° 90°';
+        } else if (cat === 'frame' || nameLower.includes('track') || nameLower.includes('frame') || nameLower.includes('base') || nameLower.includes('subframe') || nameLower.includes('header')) {
           if (nameLower.includes('vertical') || nameLower.includes('jamb') || nameLower.includes('side') || nameLower.includes('height')) {
             dim = d.height;
             pos = 'H';
@@ -4247,8 +4252,14 @@ export function Designs({ printMode = false, isAppFullScreen = false, setIsAppFu
     }
 
     const glazing = paneWidths.map((pw, i) => {
-      const gW = pw - (tL + tR) + 20;
-      const gH = d.height - (tT + tB) + 20;
+      const panelGw = calc?.success && calc.panelGlassWidths?.[i] && calc.panelGlassWidths[i] > 0
+        ? calc.panelGlassWidths[i]
+        : (calc?.success && calc.glassWidth > 0 ? calc.glassWidth : pw - (tL + tR) + 20);
+      const panelGh = calc?.success && calc.glassHeight > 0
+        ? calc.glassHeight
+        : Math.max(100, shutterH - (activeSys?.glassDeductionConstant || 90));
+      const gW = Math.round(panelGw);
+      const gH = Math.round(panelGh);
       return {
         desc: `${d.glass}`,
         dim: `${gW} X ${gH}`,

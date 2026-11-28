@@ -377,7 +377,7 @@ export function validateFormulaSyntax(
     const dummyContext: Record<string, number> = {};
     allowedVars.forEach(v => { dummyContext[v.toUpperCase()] = 100; });
     // Add common defaults
-    ['W', 'H', 'N', 'T', 'O', 'FDW', 'FDH', 'SDW', 'SDH', 'GDW', 'GDH', 'CLR', 'PANEL_WEIGHT', 'GLASS_THICKNESS', 'SASH_WIDTH', 'SASH_HEIGHT', 'MOVING_PANELS'].forEach(v => {
+    ['W', 'H', 'N', 'T', 'O', 'FDW', 'FDH', 'SDW', 'SDH', 'GDW', 'GDH', 'CLR', 'PANEL_WEIGHT', 'GLASS_THICKNESS', 'SASH_WIDTH', 'SASH_HEIGHT', 'SHUTTERW', 'SHUTTERH', 'GLASSW', 'GLASSH', 'OUTERW', 'OUTERH', 'PANELINDEX', 'ISFIXEDPANEL', 'GLASSPERIMETERM', 'SASHPERIMETERM', 'FRAMEPERIMETERM', 'MOVING_PANELS'].forEach(v => {
       if (dummyContext[v] === undefined) dummyContext[v] = 100;
     });
 

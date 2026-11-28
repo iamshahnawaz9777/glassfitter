@@ -113,24 +113,39 @@ export function runFabricatorSystemEngine(
     shutterHeightFormula: string;
     glassWidthFormula?: string;
     glassHeightFormula?: string;
+    outerGlassWidthFormula?: string;
+    innerGlassWidthFormula?: string;
     outerFrameWidthFormula?: string;
     outerFrameHeightFormula?: string;
     glassDeductionConstant: number;
     meshWidthFormula?: string;
     meshHeightFormula?: string;
-    hardwareList?: Array<{ itemName: string; quantityPerUnit: number; unit: string; pricePerUnit?: number; notes?: string }>;
-    profileList?: Array<{ profileCode: string; profileName: string; category: string; piecesPerWindow?: number }>;
-  }
+    hardwareList?: Array<{ itemName: string; quantityPerUnit: number; unit: string; pricePerUnit?: number; notes?: string; quantityFormula?: string }>;
+    profileList?: Array<{ profileCode: string; profileName: string; category: string; piecesPerWindow?: number; cutFormula?: string; customFormulaW?: string; customFormulaH?: string; weightKgPerMeter?: number; standardBarLengthMm?: number }>;
+  },
+  panelCountOverride?: number
 ) {
   try {
     const W = applyTolerance ? rawW - 10 : rawW;
     const H = applyTolerance ? rawH - 10 : rawH;
-    const N = system.tracks || 2;
+    const N = panelCountOverride || system.tracks || 2;
+    const warnings: string[] = [];
 
-    const ctx = { W, H, N };
+    // 1. Outer Frame evaluation
+    const baseCtx: Record<string, number> = { W, H, N, T: system.tracks || 2 };
+    const resOuterW = system.outerFrameWidthFormula
+      ? evaluateFormulaDSL(system.outerFrameWidthFormula, baseCtx)
+      : { success: true, result: W };
+    const resOuterH = system.outerFrameHeightFormula
+      ? evaluateFormulaDSL(system.outerFrameHeightFormula, baseCtx)
+      : { success: true, result: H };
+    const outerW = resOuterW.success && resOuterW.result > 0 ? resOuterW.result : W;
+    const outerH = resOuterH.success && resOuterH.result > 0 ? resOuterH.result : H;
 
-    const resShutterW = evaluateFormulaDSL(system.shutterWidthFormula, ctx);
-    const resShutterH = evaluateFormulaDSL(system.shutterHeightFormula, ctx);
+    // 2. Shutter / Sash evaluation (depends on W, H, N, OuterW, OuterH)
+    const shutterCtx: Record<string, number> = { ...baseCtx, OuterW: outerW, OuterH: outerH };
+    const resShutterW = evaluateFormulaDSL(system.shutterWidthFormula, shutterCtx);
+    const resShutterH = evaluateFormulaDSL(system.shutterHeightFormula, shutterCtx);
 
     if (!resShutterW.success || !resShutterH.success) {
       return {
@@ -142,7 +157,14 @@ export function runFabricatorSystemEngine(
     const shutterW = resShutterW.result;
     const shutterH = resShutterH.result;
 
-    const glassCtx = { W, H, N, ShutterW: shutterW, ShutterH: shutterH, SASH_WIDTH: shutterW, SASH_HEIGHT: shutterH };
+    // 3. Strict Dependent Glass evaluation (depends on resolved ShutterW & ShutterH)
+    const glassCtx: Record<string, number> = {
+      ...shutterCtx,
+      ShutterW: shutterW,
+      ShutterH: shutterH,
+      SASH_WIDTH: shutterW,
+      SASH_HEIGHT: shutterH
+    };
 
     const resGlassW = system.glassWidthFormula
       ? evaluateFormulaDSL(system.glassWidthFormula, glassCtx)
@@ -155,14 +177,68 @@ export function runFabricatorSystemEngine(
     const glassW = resGlassW.success ? resGlassW.result : shutterW - system.glassDeductionConstant;
     const glassH = resGlassH.success ? resGlassH.result : shutterH - system.glassDeductionConstant;
 
+    if (glassW >= shutterW || glassH >= shutterH) {
+      warnings.push(
+        `Glass dimensions (${glassW}×${glassH}mm) must be smaller than shutter dimensions (${shutterW}×${shutterH}mm).`
+      );
+    }
+
+    // 3b. Asymmetric 4-shutter (F+S+S+F) or per-panel glass widths
+    const panelGlassWidths: number[] = Array.from({ length: N }, (_, idx) => {
+      const isOuterFixed = N >= 4 && (idx === 0 || idx === N - 1);
+      const panelCtx = {
+        ...glassCtx,
+        PanelIndex: idx + 1,
+        IsFixedPanel: isOuterFixed ? 1 : 0
+      };
+      if (isOuterFixed && system.outerGlassWidthFormula) {
+        const r = evaluateFormulaDSL(system.outerGlassWidthFormula, panelCtx);
+        if (r.success && r.result > 0) return r.result;
+      } else if (!isOuterFixed && system.innerGlassWidthFormula) {
+        const r = evaluateFormulaDSL(system.innerGlassWidthFormula, panelCtx);
+        if (r.success && r.result > 0) return r.result;
+      }
+      return glassW > 0 ? glassW : 0;
+    });
+
+    // 4. Mesh evaluation (optional)
+    const meshCtx: Record<string, number> = {
+      ...glassCtx,
+      GlassW: glassW > 0 ? glassW : 0,
+      GlassH: glassH > 0 ? glassH : 0
+    };
+    const resMeshW = system.meshWidthFormula ? evaluateFormulaDSL(system.meshWidthFormula, meshCtx) : null;
+    const resMeshH = system.meshHeightFormula ? evaluateFormulaDSL(system.meshHeightFormula, meshCtx) : null;
+
+    // 5. Per-profile cut lengths evaluation
+    const calculatedProfiles = (system.profileList || []).map((prof) => {
+      const formula = prof.cutFormula || prof.customFormulaW || prof.customFormulaH;
+      let cutLengthMm: number | null = null;
+      if (formula && formula.trim()) {
+        const r = evaluateFormulaDSL(formula, meshCtx);
+        if (r.success && r.result > 0) {
+          cutLengthMm = Math.round(r.result);
+        }
+      }
+      return {
+        ...prof,
+        cutLengthMm
+      };
+    });
+
     return {
       success: true,
-      outerW: W,
-      outerH: H,
+      outerW,
+      outerH,
       shutterWidth: shutterW,
       shutterHeight: shutterH,
       glassWidth: glassW > 0 ? glassW : 0,
       glassHeight: glassH > 0 ? glassH : 0,
+      panelGlassWidths,
+      meshWidth: resMeshW?.success ? resMeshW.result : undefined,
+      meshHeight: resMeshH?.success ? resMeshH.result : undefined,
+      warnings,
+      calculatedProfiles,
       hardwareList: system.hardwareList || [],
       profileList: system.profileList || []
     };
@@ -255,13 +331,13 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
     direction: i === 0 ? undefined : 'RIGHT'
   }));
 
-  // 3. Formula Context Variables
-  const FDW = (system as any).frameDeductionWidthMm !== undefined ? (system as any).frameDeductionWidthMm : 14;
-  const FDH = (system as any).frameDeductionHeightMm !== undefined ? (system as any).frameDeductionHeightMm : 76;
+  // 3. Formula Context Variables (sign-safe deductions: always positive magnitudes for FDW/FDH/GDW/GDH)
+  const FDW = Math.abs((system as any).frameDeductionWidthMm !== undefined ? (system as any).frameDeductionWidthMm : 14);
+  const FDH = Math.abs((system as any).frameDeductionHeightMm !== undefined ? (system as any).frameDeductionHeightMm : 76);
   const SDW = 0;
   const SDH = 0;
-  const GDW = (system as any).glassDeductionConstant !== undefined ? (system as any).glassDeductionConstant : 4;
-  const GDH = (system as any).glassDeductionConstant !== undefined ? (system as any).glassDeductionConstant : 4;
+  const GDW = Math.abs((system as any).glassDeductionConstant !== undefined ? (system as any).glassDeductionConstant : 4);
+  const GDH = Math.abs((system as any).glassDeductionConstant !== undefined ? (system as any).glassDeductionConstant : 4);
   const O = 25; // Sash overlap mm
 
   const formulaContext: Record<string, number> = {
@@ -362,6 +438,17 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
   }
   if (calculatedGlassH <= 0) {
     calculatedGlassH = calculatedSashH - glassHeightDeduction;
+  }
+
+  if (calculatedGlassW >= calculatedSashW || calculatedGlassH >= calculatedSashH) {
+    warnings.push({
+      severity: 'WARNING',
+      code: 'GLASS_EXCEEDS_SASH',
+      message: `Calculated glass (${calculatedGlassW}×${calculatedGlassH}mm) is not smaller than sash (${calculatedSashW}×${calculatedSashH}mm). Verify glass deduction formulas.`,
+      parameter: 'GLASS_HEIGHT',
+      actual: calculatedGlassH,
+      expected: calculatedSashH
+    });
   }
 
   // Apply Manual Overrides if any exist

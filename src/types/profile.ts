@@ -39,6 +39,10 @@ export interface CustomSystemHardware {
   unit: string;
   pricePerUnit?: number;
   notes?: string;
+  quantityFormula?: string;
+  hardwareCategory?: 'Fabrication' | 'Installation';
+  packageQty?: number;
+  packageUnit?: string;
 }
 
 export interface CustomSystemProfileMapping {
@@ -47,7 +51,10 @@ export interface CustomSystemProfileMapping {
   category: 'Frame' | 'Shutter' | 'Interlock' | 'Mullion' | 'Clip' | 'Adaptor' | 'Accessory';
   customFormulaW?: string;
   customFormulaH?: string;
+  cutFormula?: string;
   piecesPerWindow?: number;
+  weightKgPerMeter?: number;
+  standardBarLengthMm?: number;
 }
 
 export interface FabricatorSystem {
@@ -70,10 +77,13 @@ export interface FabricatorSystem {
   shutterHeightFormula: string;
   glassWidthFormula: string;
   glassHeightFormula: string;
+  outerGlassWidthFormula?: string;
+  innerGlassWidthFormula?: string;
   meshWidthFormula?: string;
   meshHeightFormula?: string;
   outerFrameWidthFormula?: string;
   outerFrameHeightFormula?: string;
+  defaultBarLengthMm?: number;
 
   glassDeductionConstant: number;
   frameDeductionWidthMm?: number;
