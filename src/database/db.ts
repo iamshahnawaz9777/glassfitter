@@ -1134,6 +1134,43 @@ export const db = {
     });
   },
 
+  getOffcuts: async (): Promise<Array<{ id: string; profileCode: string; profileName: string; lengthMm: number; finish: string; rackLocation: string; status: 'AVAILABLE' | 'RESERVED' | 'USED'; createdAt: string }>> => {
+    const saved = localStorage.getItem('wt_profile_offcuts');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch { /* ignore */ }
+    }
+    const seed = [
+      { id: 'off-1', profileCode: 'AT-35005', profileName: 'Sash Vertical Stile', lengthMm: 1834, finish: 'Charcoal', rackLocation: 'Rack A1', status: 'AVAILABLE' as const, createdAt: new Date().toISOString() },
+      { id: 'off-2', profileCode: 'APTS-TB-4516', profileName: 'Sash Top/Bottom Rail', lengthMm: 1420, finish: 'Silver Anodized', rackLocation: 'Rack B1', status: 'AVAILABLE' as const, createdAt: new Date().toISOString() },
+    ];
+    localStorage.setItem('wt_profile_offcuts', JSON.stringify(seed));
+    return seed;
+  },
+
+  addOffcuts: async (items: Array<{ profileCode: string; profileName: string; lengthMm: number; finish?: string; rackLocation?: string }>): Promise<void> => {
+    const existing = await db.getOffcuts();
+    const additions = items.map((it, idx) => ({
+      id: `off-${Date.now()}-${idx}`,
+      profileCode: it.profileCode,
+      profileName: it.profileName,
+      lengthMm: Math.round(it.lengthMm),
+      finish: it.finish || 'Mill / Anodized',
+      rackLocation: it.rackLocation || 'Offcut Rack',
+      status: 'AVAILABLE' as const,
+      createdAt: new Date().toISOString()
+    }));
+    localStorage.setItem('wt_profile_offcuts', JSON.stringify([...additions, ...existing]));
+  },
+
+  reserveOffcut: async (id: string, status: 'AVAILABLE' | 'RESERVED' | 'USED' = 'RESERVED'): Promise<void> => {
+    const existing = await db.getOffcuts();
+    const updated = existing.map(o => (o.id === id ? { ...o, status } : o));
+    localStorage.setItem('wt_profile_offcuts', JSON.stringify(updated));
+  },
+
   getDbModeInfo: (): string => {
     if (localServerActive) {
       return 'Turso Cloud + Offline Local';

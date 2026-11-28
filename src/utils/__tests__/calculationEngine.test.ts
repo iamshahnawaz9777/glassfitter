@@ -103,4 +103,41 @@ describe('Phase 1: Calculation & Formula Engine', () => {
     expect(res.perimeters?.glassPerimeterM).toBeCloseTo(7.884, 3);
     expect(res.calculatedHardware?.[0].computedQty).toBeCloseTo(7.88, 2);
   });
+
+  it('optimizes AT-35005 cuts on a 5487 mm bar with 10 mm kerf and identifies reusable rest', () => {
+    const hybrid = runHybridFabricationEngine({
+      siteOpeningWidthMm: 1500,
+      siteOpeningHeightMm: 1500,
+      clearance: { left: 0, right: 0, top: 0, bottom: 0 },
+      system: {
+        id: 's35-opt',
+        name: 'Nakoda S-35MM',
+        trackCount: 2,
+        shutterWidthFormula: '(W + 2) / 2',
+        shutterHeightFormula: 'H - 64',
+        glassWidthFormula: 'ShutterW - 108',
+        glassHeightFormula: 'ShutterH - 108',
+        defaultBarLengthMm: 5487,
+        profileRules: [
+          {
+            id: 'pr-1',
+            profileId: 'p-35005',
+            profileCode: 'AT-35005',
+            profileName: 'Sash Stile',
+            profileType: 'SASH_VERTICAL',
+            lengthFormula: 'SASH_HEIGHT',
+            quantityFormula: '4',
+            startAngle: 45,
+            endAngle: 135,
+            position: 'H',
+          },
+        ],
+      } as any,
+    });
+
+    expect(hybrid.cuttingPlan.sawKerfMm).toBe(10);
+    expect(hybrid.cuttingPlan.standardBarLengthMm).toBe(5487);
+    expect(hybrid.cuttingPlan.barOptimizations.length).toBeGreaterThan(0);
+    expect(hybrid.cuttingPlan.reusableOffcutsGenerated.length).toBeGreaterThan(0);
+  });
 });

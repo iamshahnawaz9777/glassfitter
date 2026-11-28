@@ -639,10 +639,11 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
 
   // 8. Cutting Optimization & Offcut Matching
   const barOptimizations: ProfileBarOptimization[] = [];
-  const stdBarLength = 5487;
-  const sawKerf = 3;
+  const stdBarLength = (system as any).defaultBarLengthMm || 5487;
+  const sawKerf = 10;
   const startTrim = 10;
   const endTrim = 10;
+  const minReusableMm = 400;
   const matchedOffcuts: { offcutId: string; profileCode: string; lengthMm: number; usedForCutMm: number }[] = [];
   const reusableGenerated: { profileCode: string; lengthMm: number }[] = [];
 
@@ -689,7 +690,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
       } else {
         // Finalize previous bar
         const rem = Math.max(0, stdBarLength - usedLengthOnBar - endTrim);
-        const isReusable = rem >= 800;
+        const isReusable = rem >= minReusableMm;
         if (isReusable) {
           reusableGenerated.push({ profileCode: pCode, lengthMm: rem });
         } else {
@@ -718,7 +719,7 @@ export function runHybridFabricationEngine(options: HybridEngineOptions): Fabric
 
     if (currentBarCuts.length > 0) {
       const rem = Math.max(0, stdBarLength - usedLengthOnBar - endTrim);
-      const isReusable = rem >= 800;
+      const isReusable = rem >= minReusableMm;
       if (isReusable) {
         reusableGenerated.push({ profileCode: pCode, lengthMm: rem });
       } else {

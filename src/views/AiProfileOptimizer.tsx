@@ -496,10 +496,12 @@ export const AiProfileOptimizer: React.FC = () => {
   const [stockProfiles, setStockProfiles] = useState<StockProfile[]>([]);
   const [newProfile, setNewProfile] = useState<Omit<StockProfile, 'id'>>({
     profileName: '',
-    stockLengthMm: 6000,
+    stockLengthMm: 4876,
     quantityAvailable: 10,
-    kerfMm: 3,
+    kerfMm: 10,
   });
+  const [reusableThresholdMm, setReusableThresholdMm] = useState<number>(400);
+  const [offcutSyncMsg, setOffcutSyncMsg] = useState<string | null>(null);
 
   const [cutItems, setCutItems] = useState<CutItem[]>([]);
   const [newCut, setNewCut] = useState<Omit<CutItem, 'id'>>({
@@ -524,9 +526,9 @@ export const AiProfileOptimizer: React.FC = () => {
           const preloaded: StockProfile[] = data[0].profileList.map(p => ({
             id: uid(),
             profileName: `${p.profileName} (${p.profileCode})`,
-            stockLengthMm: 6000,
+            stockLengthMm: data[0].defaultBarLengthMm || 4876,
             quantityAvailable: 20,
-            kerfMm: 3,
+            kerfMm: 10,
           }));
           setStockProfiles(preloaded);
           if (preloaded.length > 0) {
@@ -549,9 +551,9 @@ export const AiProfileOptimizer: React.FC = () => {
     const preloaded: StockProfile[] = sys.profileList.map(p => ({
       id: uid(),
       profileName: `${p.profileName} (${p.profileCode})`,
-      stockLengthMm: 6000,
+      stockLengthMm: sys.defaultBarLengthMm || 4876,
       quantityAvailable: 20,
-      kerfMm: 3,
+      kerfMm: 10,
     }));
     setStockProfiles(preloaded);
     if (preloaded.length > 0) {
@@ -1215,15 +1217,75 @@ export const AiProfileOptimizer: React.FC = () => {
             </div>
           )}
 
-          {/* Quick Comparison */}
-          <div className="grid grid-cols-3 gap-3">
-            {strategies.map(s => (
-              <div key={s.id} className={`p-3 rounded-xl border ${s.badgeBorder} ${s.badgeBg} text-center`}>
-                <p className={`text-xs font-bold mb-1 ${s.badgeColor}`}>{s.shortName}</p>
-                <p className="text-2xl font-black text-white">{s.totalBarsNeeded} <span className="text-sm font-normal text-slate-400">bars</span></p>
-                <p className={`text-xs mt-0.5 ${s.badgeColor}`}>{s.wastePercent}% waste</p>
-              </div>
-            ))}
+          {/* Quick Comparison (Two-Tier Wastage + Inventory Offcut Loop) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {strategies.map(s => {
+              const reusableMm = s.bars.reduce((sum, b) => sum + (b.wasteMm >= reusableThresholdMm ? b.wasteMm : 0), 0);
+              const netScrapMm = Math.max(0, s.totalWasteMm - reusableMm);
+              const totalStockMm = s.totalBarsNeeded * (defaultStockLength || 4876);
+              const netScrapPct = totalStockMm > 0 ? ((netScrapMm / totalStockMm) * 100).toFixed(1) : '0.0';
+              return (
+                <div key={s.id} className={`p-3 rounded-xl border ${s.badgeBorder} ${s.badgeBg} text-center`}>
+                  <p className={`text-xs font-bold mb-1 ${s.badgeColor}`}>{s.shortName}</p>
+                  <p className="text-2xl font-black text-white">{s.totalBarsNeeded} <span className="text-sm font-normal text-slate-400">bars</span></p>
+                  <p className={`text-xs mt-0.5 ${s.badgeColor}`}>Incl. Reusable: {s.wastePercent}% ({s.totalWasteMm}mm)</p>
+                  <p className="text-[11px] text-emerald-300 mt-0.5">
+                    Excl. Reusable (&ge;{reusableThresholdMm}mm): {netScrapPct}% scrap ({Math.round(netScrapMm)}mm)
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-900/70 border border-slate-800 rounded-xl">
+            <div className="flex items-center gap-2 text-xs text-slate-300">
+              <span>Reusable Offcut Threshold (mm):</span>
+              <input
+                type="number"
+                value={reusableThresholdMm}
+                onChange={e => setReusableThresholdMm(Math.max(100, Number(e.target.value) || 400))}
+                className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white font-mono"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const avail = (await db.getOffcuts()).filter(o => o.status === 'AVAILABLE');
+                  setOffcutSyncMsg(`Checked Inventory: ${avail.length} available offcut(s) ready to match.`);
+                  setTimeout(() => setOffcutSyncMsg(null), 4000);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-cyan-300 cursor-pointer"
+              >
+                From Inventory to Project
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const best = strategies[0];
+                  if (!best) return;
+                  const reusableBars = best.bars.filter(b => b.wasteMm >= reusableThresholdMm);
+                  if (reusableBars.length === 0) {
+                    setOffcutSyncMsg(`No offcuts >= ${reusableThresholdMm}mm to log.`);
+                    setTimeout(() => setOffcutSyncMsg(null), 3000);
+                    return;
+                  }
+                  await db.addOffcuts(reusableBars.map(b => ({
+                    profileCode: b.profileName,
+                    profileName: b.profileName,
+                    lengthMm: b.wasteMm,
+                    finish: 'Project Offcut',
+                    rackLocation: 'Auto-Logged'
+                  })));
+                  setOffcutSyncMsg(`Logged ${reusableBars.length} reusable offcut(s) to Warehouse Hub!`);
+                  setTimeout(() => setOffcutSyncMsg(null), 4000);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 cursor-pointer"
+              >
+                From Project to Inventory
+              </button>
+            </div>
+            {offcutSyncMsg && <span className="text-xs text-emerald-400 font-semibold">{offcutSyncMsg}</span>}
           </div>
 
           {/* Full Strategy Cards */}

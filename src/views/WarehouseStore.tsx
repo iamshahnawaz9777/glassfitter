@@ -21,6 +21,7 @@ import type { OffcutItem } from '../types/hybridEngineTypes';
 export const WarehouseStore: React.FC = () => {
   const [inventory, setInventory] = useState<HardwareItem[]>([]);
   const [transactions, setTransactions] = useState<InventoryTransaction[]>([]);
+  const [offcuts, setOffcuts] = useState<Array<{ id: string; profileCode: string; profileName: string; lengthMm: number; finish: string; rackLocation: string; status: 'AVAILABLE' | 'RESERVED' | 'USED'; createdAt: string }>>([]);
   const [activeTab, setActiveTab] = useState<'inventory' | 'history'>('inventory');
   
   // Search & Filters
@@ -47,8 +48,10 @@ export const WarehouseStore: React.FC = () => {
     try {
       const items = await db.getHardwareInventory();
       const logs = await db.getTransactions();
+      const offcutList = await db.getOffcuts();
       setInventory(items);
       setTransactions(logs);
+      setOffcuts(offcutList);
     } catch (err) {
       console.error("Warehouse data load failed:", err);
     }
@@ -525,36 +528,38 @@ export const WarehouseStore: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-mono text-slate-300">
-                  <tr className="hover:bg-slate-900/40">
-                    <td className="p-3 text-cyan-400 font-bold">APTS-T1</td>
-                    <td className="p-3 font-sans text-white font-medium">Outer Track Base</td>
-                    <td className="p-3 text-right text-emerald-400 font-bold">1096 mm</td>
-                    <td className="p-3 font-sans text-slate-400">Black Anodized</td>
-                    <td className="p-3 font-sans text-slate-300">Rack A3</td>
-                    <td className="p-3">
-                      <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-0.5 rounded border border-emerald-500/30 font-bold">AVAILABLE</span>
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-slate-900/40">
-                    <td className="p-3 text-cyan-400 font-bold">APTS-TB-4516</td>
-                    <td className="p-3 font-sans text-white font-medium">Sash Top/Bottom Rail</td>
-                    <td className="p-3 text-right text-emerald-400 font-bold">1420 mm</td>
-                    <td className="p-3 font-sans text-slate-400">Silver Anodized</td>
-                    <td className="p-3 font-sans text-slate-300">Rack B1</td>
-                    <td className="p-3">
-                      <span className="bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-0.5 rounded border border-emerald-500/30 font-bold">AVAILABLE</span>
-                    </td>
-                  </tr>
-                  <tr className="hover:bg-slate-900/40">
-                    <td className="p-3 text-cyan-400 font-bold">APTS-SP-4516</td>
-                    <td className="p-3 font-sans text-white font-medium">Sash Vertical Style</td>
-                    <td className="p-3 text-right text-amber-400 font-bold">950 mm</td>
-                    <td className="p-3 font-sans text-slate-400">Black Anodized</td>
-                    <td className="p-3 font-sans text-slate-300">Rack A2</td>
-                    <td className="p-3">
-                      <span className="bg-amber-500/20 text-amber-400 text-[10px] px-2 py-0.5 rounded border border-amber-500/30 font-bold">RESERVED</span>
-                    </td>
-                  </tr>
+                  {offcuts.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-500">No reusable offcuts logged yet.</td>
+                    </tr>
+                  ) : (
+                    offcuts.map((off) => (
+                      <tr key={off.id} className="hover:bg-slate-900/40">
+                        <td className="p-3 text-cyan-400 font-bold">{off.profileCode}</td>
+                        <td className="p-3 font-sans text-white font-medium">{off.profileName}</td>
+                        <td className="p-3 text-right text-emerald-400 font-bold">{off.lengthMm} mm</td>
+                        <td className="p-3 font-sans text-slate-400">{off.finish}</td>
+                        <td className="p-3 font-sans text-slate-300">{off.rackLocation}</td>
+                        <td className="p-3">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const next = off.status === 'AVAILABLE' ? 'RESERVED' : 'AVAILABLE';
+                              await db.reserveOffcut(off.id, next);
+                              loadData();
+                            }}
+                            className={`text-[10px] px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                              off.status === 'AVAILABLE'
+                                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+                            }`}
+                          >
+                            {off.status}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
